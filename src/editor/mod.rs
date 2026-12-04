@@ -40,7 +40,7 @@ use panel::open_file::OpenFile;
 use panel::picker::{self, Candidate, Pick, Picker};
 use panel::replace::Replace;
 use panel::save_as::SaveAs;
-use panel::{After, Panel};
+use panel::{After, Confirm, Panel};
 use ui_layout::UiLayout;
 use view::View;
 use workspace::{BufferId, Workspace};
@@ -145,8 +145,16 @@ impl Editor {
                 }
             }
             Report::FileChanged(id) => {
-                if self.workspace.buffer(id).changed_on_disk() {
-                    self.message = Some("File changed on disk".to_owned());
+                // The report may have been on its way when another file
+                // took the buffer's place.
+                let open = self.workspace.buffer_if_open(id);
+                if open.is_some_and(|buffer| buffer.changed_on_disk()) {
+                    match self.panel {
+                        // Whatever is open is being typed into, and is not
+                        // taken away: saving will ask.
+                        Some(_) => self.message = Some("File changed on disk".to_owned()),
+                        None => self.panel = Some(Panel::Confirm(Confirm::changed_on_disk())),
+                    }
                 }
             }
             Report::Parsed { buffer, fresh } => {
@@ -157,6 +165,7 @@ impl Editor {
                     self.parse(buffer);
                 }
             }
+            Report::Looked(job) => self.jobs.looked(job),
             Report::Ended(job) => self.jobs.ended(job),
         }
         // As at the end of `execute`: a report may one day change the text.
@@ -164,12 +173,15 @@ impl Editor {
     }
 
     /// Handles every report the tasks in flight will send, and returns when
-    /// they have all ended. For tests, which want a picker filled before
-    /// they type into it; the loop never needs it. Whatever else arrives
+    /// they have all ended and every watcher has had a look. For tests,
+    /// which want a picker filled before they type into it and a file
+    /// changed under the editor noticed before the next frame; the loop
+    /// never needs it. Whatever else arrives
     /// meanwhile is dropped — a remote line with it, which closes that
     /// connection, since a client waits for each answer before it sends the
     /// next line and so has nothing in flight while this runs.
     pub fn finish_jobs(&mut self) {
+        self.jobs.look_now();
         while self.jobs.any_pending() {
             match self.wait() {
                 Some(Message::Report(report)) => self.receive(report),
@@ -328,6 +340,7 @@ impl Editor {
             Command::File(File::Save) => self.save(After::Stay),
             Command::File(File::SaveAs(path)) => self.save_as(path, After::Stay),
             Command::File(File::Open(path)) => self.open(path),
+            Command::File(File::Reload) => self.request_reload(),
             Command::File(File::SetLanguage(name)) => match language::named(&name) {
                 Some(language) => self.set_language(language),
                 None => self.message = Some(format!("No language called {name}")),
@@ -982,8 +995,8 @@ impl Editor {
         }
     }
 
-    /// The buffer changes here, in `undo` and in `redo`, and nowhere else
-    /// in the editor.
+    /// The buffer changes here, in `undo`, in `redo` and in `reload`, and
+    /// nowhere else in the editor.
     fn apply(&mut self, transaction: Transaction, kind: EditKind) {
         let selections = self.workspace.focus_edit().1.apply(transaction, kind);
         self.edited(selections);

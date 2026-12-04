@@ -66,7 +66,7 @@ The editor's own, what a user would do:
 | `click X Y [MODS]` | the left button going down at column X, row Y |
 | `drag X Y [MODS]` | the pointer moving there with the button held |
 | `scroll up\|down X Y [MODS]` | the wheel |
-| `wait` | let every background job finish |
+| `wait` | let every background job finish, and every open file be looked at for a change from outside |
 
 The run's, around the editor:
 

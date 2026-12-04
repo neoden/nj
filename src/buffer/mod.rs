@@ -17,9 +17,9 @@ use anyhow::{Context, Result};
 
 use crate::text::anchor::{self, Anchor, Splice, Version};
 use crate::text::movement::{Class, Direction};
-use crate::text::selection::SelectionSet;
-use crate::text::transaction::Transaction;
-use crate::text::{Text, TextBuilder};
+use crate::text::selection::{Selection, SelectionSet};
+use crate::text::transaction::{Transaction, displace_boundary};
+use crate::text::{Text, TextBuilder, diff};
 use language::{Indent, Language};
 use syntax::Syntax;
 
@@ -142,6 +142,19 @@ type Revision = u64;
 struct Group {
     revision: Revision,
     transactions: Vec<Transaction>,
+    /// Set by a reload, which changes the conventions along with the text:
+    /// the ones the buffer had before the step. Running the step puts them
+    /// back and keeps the ones they replace, so undo and redo swap them as
+    /// they swap the text.
+    conventions: Option<Conventions>,
+}
+
+/// What goes with a file's text without being in it: how its bytes are
+/// framed, and what it is indented with.
+#[derive(Debug, Clone, Copy)]
+struct Conventions {
+    framing: Framing,
+    indent: Indent,
 }
 
 /// What an edit was, for deciding whether the next one continues it.
@@ -387,6 +400,7 @@ impl Buffer {
                 self.undo_stack.push_back(Group {
                     revision: self.next_revision,
                     transactions: vec![inverse],
+                    conventions: None,
                 });
                 if self.undo_stack.len() > UNDO_LIMIT {
                     self.undo_stack.pop_front();
@@ -440,13 +454,27 @@ impl Buffer {
             transactions.push(self.splice(transaction));
         }
 
+        let conventions = group.conventions.map(|theirs| self.adopt(theirs));
+
         (
             Group {
                 revision: group.revision,
                 transactions,
+                conventions,
             },
             selections,
         )
+    }
+
+    /// Takes these conventions and hands back the ones they replace.
+    fn adopt(&mut self, conventions: Conventions) -> Conventions {
+        let replaced = Conventions {
+            framing: self.framing,
+            indent: self.indent,
+        };
+        self.framing = conventions.framing;
+        self.indent = conventions.indent;
+        replaced
     }
 
     /// Whether the disk holds something other than what was last read or
@@ -480,6 +508,48 @@ impl Buffer {
         }
         self.mark_saved();
         Ok(())
+    }
+
+    /// Takes in what the file holds now, as an edit like any other: undo
+    /// brings back the text that was here, unsaved changes included, and
+    /// with it the line endings, the BOM and the indentation it had. The
+    /// cursors are the caller's, so they come in and go back out, moved by
+    /// whatever changed before them; one inside a part that was replaced
+    /// goes to its start.
+    pub fn reload(&mut self, selections: &SelectionSet) -> Result<SelectionSet> {
+        let Backing::File { path, on_disk } = &mut self.backing else {
+            return Err(anyhow::anyhow!("buffer has no file"));
+        };
+        // Taken before the read: a writer arriving during it leaves this
+        // stamp behind what the disk has, and is noticed like any other.
+        let stamp = Stamp::of(path);
+        let file = fs::File::open(&*path).with_context(|| cannot_read(path))?;
+        let (text, framing) = read_text(file).with_context(|| cannot_read(path))?;
+        *on_disk = stamp;
+        // The file's conventions come with its text, as when it is opened.
+        let replaced = self.adopt(Conventions {
+            framing,
+            indent: indent::detect(&text, self.language.indent),
+        });
+
+        let changes = diff::changes(&self.text, &text);
+        let moved = selections.mapped(|selection| Selection {
+            anchor: displace_boundary(selection.anchor, &changes),
+            head: displace_boundary(selection.head, &changes),
+            goal_column: None,
+        });
+        // A file touched but not changed leaves no step to undo.
+        if !changes.is_empty() {
+            let transaction = Transaction::over_lines(selections, changes, moved.clone());
+            self.apply(transaction, EditKind::Other);
+            // `Other` joins nothing, so the last step is this reload alone.
+            // It keeps the conventions the reload replaced, for undo.
+            if let Some(step) = self.undo_stack.back_mut() {
+                step.conventions = Some(replaced);
+            }
+        }
+        self.mark_saved();
+        Ok(moved)
     }
 
     /// What is in the buffer now is what the backing holds.
@@ -858,6 +928,53 @@ mod tests {
 
         fs::write(&path, "someone else\n").unwrap();
         assert!(buffer.changed_on_disk());
+
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Line endings, the BOM and the indentation are the file's, not the
+    /// text's: a reload takes them from the file, and undoing it brings
+    /// back the ones the text was read with.
+    #[test]
+    fn undoing_a_reload_brings_back_the_conventions_of_the_text() {
+        let path = scratch("reload-conventions");
+        fs::write(&path, "\u{feff}if a:\r\n\tb\r\n\tc\r\n").unwrap();
+
+        let mut buffer = Buffer::open(&path).unwrap();
+        assert_eq!(buffer.indent(), Indent::Tabs);
+
+        fs::write(&path, "if a:\n  b\n  c\n").unwrap();
+        buffer.reload(&SelectionSet::single(0)).unwrap();
+        assert_eq!(buffer.indent(), Indent::Spaces(2));
+        assert_eq!(buffer.framing, Framing::default());
+
+        buffer.undo().unwrap();
+        assert_eq!(buffer.indent(), Indent::Tabs);
+        buffer.save().unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "\u{feff}if a:\r\n\tb\r\n\tc\r\n"
+        );
+
+        buffer.redo().unwrap();
+        assert_eq!(buffer.indent(), Indent::Spaces(2));
+        buffer.save().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "if a:\n  b\n  c\n");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reloading_a_file_that_holds_the_same_text_leaves_nothing_to_undo() {
+        let path = scratch("reload-same");
+        fs::write(&path, "same\n").unwrap();
+
+        let mut buffer = Buffer::open(&path).unwrap();
+        let moved = buffer.reload(&SelectionSet::single(2)).unwrap();
+
+        assert_eq!(moved.primary().head, 2);
+        assert!(!buffer.is_modified());
+        assert!(buffer.undo().is_none());
 
         let _ = fs::remove_file(&path);
     }

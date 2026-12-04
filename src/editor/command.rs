@@ -104,6 +104,9 @@ pub enum File {
     /// In place of the buffer in focus, which asks first if it has unsaved
     /// changes. A path with no file behind it opens empty, like `nj newfile`.
     Open(PathBuf),
+    /// The text of the buffer in focus as its file holds it now, which asks
+    /// first if there are unsaved changes.
+    Reload,
     /// By name, since a language is a table entry rather than a value.
     SetLanguage(String),
 }
@@ -158,6 +161,7 @@ pub const PALETTE: &[(&str, Command)] = &[
     ("Open file", Command::Panel(PanelCommand::OpenFile)),
     ("Save", Command::File(File::Save)),
     ("Save as", Command::Panel(PanelCommand::SaveAs(After::Stay))),
+    ("Reload from disk", Command::File(File::Reload)),
     ("Quit", Command::Quit),
     ("Abort", Command::Abort),
     ("Undo", Command::Edit(Edit::Undo)),

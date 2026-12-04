@@ -74,6 +74,9 @@ type "o"
 
 
 %file taken.txt "theirs"
+# Noticed and asked about at once; declined here, so the save meets it.
+wait
+key Esc
 type "!"
 key Ctrl+Shift+S
 key Enter
@@ -81,9 +84,10 @@ key Enter
 --- its own name, but another writer got there first: the question a plain save asks
 0|1 ours!?!
  |---------^------------------------------
-3|────────────────────────────────────────
-4| File changed on disk
-5|   o     Overwrite
+2|────────────────────────────────────────
+3| File changed on disk
+4|   o     Overwrite
+5|   r     Reload
 6|   esc   Cancel
 7|────────────────────────────────────────
 8|      taken.txt* · Text · 1 lines · 1:8
@@ -92,6 +96,6 @@ type "o"
 ?file taken.txt "ours!?!"
 
 --- overwritten, as a plain save would
-3-7|
+2-7|
 8|       taken.txt · Text · 1 lines · 1:8
 

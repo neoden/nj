@@ -48,6 +48,8 @@ pub enum Answer {
     Quit,
     /// Leave the changes behind and open this file instead.
     Open(PathBuf),
+    /// Take in what the file holds now, over the changes.
+    Reload,
     /// Write over what another writer put on disk, then carry on.
     Overwrite(After),
     /// Save under this name although a file is there already.
@@ -101,12 +103,34 @@ impl Confirm {
         )
     }
 
+    /// Unsaved changes would be replaced by what the file holds.
+    pub fn before_reloading() -> Self {
+        Self::new(
+            "Unsaved changes",
+            vec![('r', "Reload anyway", Answer::Reload)],
+        )
+    }
+
+    /// Another writer was noticed while nothing was being saved. Asked of a
+    /// buffer without changes as well, so that the text never moves on its
+    /// own.
+    pub fn changed_on_disk() -> Self {
+        Self::new(
+            "File changed on disk",
+            vec![('r', "Reload", Answer::Reload)],
+        )
+    }
+
     /// The file changed on disk since it was read. Asked on the way out as
-    /// well, when "save and quit" runs into it.
+    /// well, when "save and quit" runs into it. Reloading drops what the
+    /// save was for: the text is new, and has to be looked at first.
     pub fn overwrite(after: After) -> Self {
         Self::new(
             "File changed on disk",
-            vec![('o', "Overwrite", Answer::Overwrite(after))],
+            vec![
+                ('o', "Overwrite", Answer::Overwrite(after)),
+                ('r', "Reload", Answer::Reload),
+            ],
         )
     }
 

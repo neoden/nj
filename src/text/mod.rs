@@ -3,6 +3,7 @@
 //! files, screens or commands.
 
 pub mod anchor;
+pub mod diff;
 pub mod layout;
 pub mod movement;
 pub mod search;
@@ -224,12 +225,29 @@ impl Text {
         &chunk[byte - start..]
     }
 
+    /// The lines in order, each a view into the text. For `diff`, which
+    /// compares two texts line by line and must not copy either.
+    fn lines(&self) -> impl Iterator<Item = Line<'_>> {
+        self.rope.lines(LINES).map(Line)
+    }
+
     pub fn insert(&mut self, at: usize, text: &str) {
         self.rope.insert(at, text);
     }
 
     pub fn remove(&mut self, range: Range<usize>) {
         self.rope.remove(range);
+    }
+}
+
+/// One line of a text with its break, as a view: nothing is copied. Two are
+/// equal when their characters are, whichever text each comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Line<'a>(RopeSlice<'a>);
+
+impl Line<'_> {
+    fn bytes(&self) -> impl Iterator<Item = u8> + '_ {
+        self.0.bytes()
     }
 }
 

@@ -12,7 +12,8 @@
 //!   click X Y [MODS]   the left button going down at column X, row Y;
 //!   drag X Y [MODS]    the pointer moving there with the button held;
 //!   scroll up|down X Y [MODS]   the wheel. MODS is `Ctrl+Shift` and so on
-//!   wait           let every background job finish
+//!   wait           let every background job finish, and every file open
+//!                  in the editor be looked at for a change from outside
 //!   %file NAME "TEXT"   a file in the scenario's directory
 //!   %shell COMMAND    COMMAND, the rest of the line, run by `sh` in the
 //!                  scenario's directory and waited for, five seconds at

@@ -29,17 +29,12 @@ impl Editor {
             return;
         };
         let (path, mut seen) = (path.clone(), *on_disk);
-        let job = self.jobs.spawn_forever(move |worker| {
-            while !worker.cancelled() {
-                std::thread::sleep(WATCH_INTERVAL);
-                let now = Stamp::of(&path);
-                if now != seen {
-                    seen = now;
-                    if !worker.report(Report::FileChanged(id)) {
-                        return;
-                    }
-                }
-            }
+        let job = self.jobs.watch(WATCH_INTERVAL, move || {
+            let now = Stamp::of(&path);
+            (now != seen).then(|| {
+                seen = now;
+                Report::FileChanged(id)
+            })
         });
         self.watchers.insert(id, job);
     }
@@ -173,6 +168,30 @@ impl Editor {
         }
     }
 
+    /// Undo would bring unsaved changes back, but they are still asked
+    /// about: the question is what says they were there. A buffer with no
+    /// file is not asked, since no answer could reload it: it goes
+    /// straight to the reload, which says so.
+    pub(super) fn request_reload(&mut self) {
+        let buffer = self.buffer();
+        match buffer.path().is_some() && buffer.is_modified() {
+            false => self.reload(),
+            true => self.panel = Some(Panel::Confirm(Confirm::before_reloading())),
+        }
+    }
+
+    /// The text as the file holds it now, taken in as one edit.
+    fn reload(&mut self) {
+        let (view, buffer) = self.workspace.focus_edit();
+        match buffer.reload(view.selections()) {
+            Ok(selections) => {
+                self.edited(selections);
+                self.message = Some("Reloaded from disk".to_owned());
+            }
+            Err(error) => self.message = Some(format!("{error:#}")),
+        }
+    }
+
     /// Whatever referred to the old text goes with it.
     fn replace(&mut self, path: PathBuf) {
         let buffer = match Buffer::open(&path) {
@@ -214,6 +233,7 @@ impl Editor {
             Answer::Save(after) => self.save(after),
             Answer::Quit => self.exit = Some(Exit::Quit),
             Answer::Open(path) => self.replace(path),
+            Answer::Reload => self.reload(),
             Answer::Overwrite(after) => {
                 if self.write_anyway() {
                     self.proceed(after);

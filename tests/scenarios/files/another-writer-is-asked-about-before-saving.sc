@@ -11,15 +11,20 @@ size 40 9
 key End
 type "!"
 %file notes.txt "theirs"
+# The change is noticed and asked about at once; that question is declined
+# here, which leaves the save to run into it.
+wait
+key Esc
 key Ctrl+S
 
 --- the file was changed underneath: the save asks instead of writing
 0|1 ours!
  |-------^--------------------------------
-1-2|
-3|────────────────────────────────────────
-4| File changed on disk
-5|   o     Overwrite
+1|
+2|────────────────────────────────────────
+3| File changed on disk
+4|   o     Overwrite
+5|   r     Reload
 6|   esc   Cancel
 7|────────────────────────────────────────
 8|      notes.txt* · Text · 1 lines · 1:6
@@ -28,7 +33,7 @@ key Esc
 ?file notes.txt "theirs"
 
 --- cancelled: nothing written, the buffer still unsaved
-3-7|
+2-7|
 
 key Ctrl+S
 type "o"
@@ -48,15 +53,18 @@ key Ctrl+S
 
 type "!"
 %file notes.txt "theirs again"
+wait
+key Esc
 key Ctrl+Q
 type "s"
 
 --- save and quit, but the file changed again: the question first
 0|1 ours!?!
  |---------^------------------------------
-3|────────────────────────────────────────
-4| File changed on disk
-5|   o     Overwrite
+2|────────────────────────────────────────
+3| File changed on disk
+4|   o     Overwrite
+5|   r     Reload
 6|   esc   Cancel
 7|────────────────────────────────────────
 8|      notes.txt* · Text · 1 lines · 1:8
@@ -65,7 +73,7 @@ key Esc
 ?file notes.txt "theirs again"
 
 --- declined: not written, and not quit either
-3-7|
+2-7|
 
 key Ctrl+Q
 type "s"

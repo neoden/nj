@@ -55,29 +55,6 @@ fn type_into_field(editor: &mut Editor, typed: &str) {
     }
 }
 
-/// The watcher only says the stamp moved; whether that is another writer
-/// or our own save is decided on arrival.
-#[test]
-fn a_report_of_a_changed_file_is_checked_before_it_is_believed() {
-    let path = std::env::temp_dir().join(format!("nj-{}-watched", std::process::id()));
-    std::fs::write(&path, "mine\n").unwrap();
-    let mut editor = Editor::new(Buffer::open(&path).unwrap());
-    let id = editor.workspace.focused_buffer();
-
-    // Our own save moves the stamp, and the report that follows it says
-    // nothing.
-    editor.insert("!", EditKind::Other);
-    editor.execute(Command::File(File::Save));
-    editor.receive(Report::FileChanged(id));
-    assert_eq!(editor.message(), None);
-
-    std::fs::write(&path, "theirs, and longer\n").unwrap();
-    editor.receive(Report::FileChanged(id));
-    assert_eq!(editor.message(), Some("File changed on disk"));
-
-    let _ = std::fs::remove_file(&path);
-}
-
 /// The picker takes candidates from its own worker only: a batch from a
 /// picker that has since been closed is not the new one's.
 #[test]
@@ -145,6 +122,12 @@ fn opening_another_file_lets_the_watcher_go() {
 
     editor.execute(Command::File(File::Open(other.clone())));
     assert!(!editor.jobs.is_live(watcher));
+
+    // What the watcher had already sent is about a buffer that is gone,
+    // and is dropped.
+    std::fs::write(&path, "one\ntwo\nand more\n").unwrap();
+    editor.receive(Report::FileChanged(id));
+    assert!(editor.panel().is_none());
 
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&other);
