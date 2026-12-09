@@ -1,6 +1,12 @@
 //! What was copied, and how it goes back in. Kept as one piece per cursor so
 //! that a multi-cursor copy can be pasted into the same number of cursors;
 //! taken as whole lines when nothing was selected, and put back as such.
+//!
+//! The clipboard is the application's, lent to whoever copies or pastes.
+//! The desktop's clipboard stands behind it: what is put here goes there
+//! as well, and what is taken from here is what the desktop holds if
+//! someone else has copied since. Whoever is lent the clipboard sees none
+//! of that.
 
 use std::ops::Range;
 
@@ -8,26 +14,56 @@ use crate::text::Text;
 use crate::text::selection::{Selection, SelectionSet};
 use crate::text::transaction::{self, Change, CursorAfter, Transaction};
 
-/// The clipboard outside the editor, whatever reaches it. The editor writes
-/// every copy there and, before a paste, asks whether someone else has
-/// copied since (S5: a test can stand in for the desktop).
+/// The clipboard outside the editor, whatever reaches it. A test can
+/// stand in for the desktop.
 pub trait Desktop {
     fn read(&mut self) -> Option<String>;
     fn write(&mut self, text: &str);
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Clipboard {
     pieces: Vec<String>,
     /// Copied with nothing selected, meaning whole lines were taken and whole
     /// lines should be put back.
     lines: bool,
+    /// Left out by default, so that tests never touch the real clipboard
+    /// unless they hand in one of their own.
+    desktop: Option<Box<dyn Desktop>>,
+}
+
+impl std::fmt::Debug for Clipboard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Clipboard")
+            .field("pieces", &self.pieces)
+            .field("lines", &self.lines)
+            .field("desktop", &self.desktop.is_some())
+            .finish()
+    }
 }
 
 impl Clipboard {
-    pub fn set(&mut self, pieces: Vec<String>, lines: bool) {
+    /// Puts the desktop's clipboard behind this one.
+    pub fn connect(&mut self, desktop: impl Desktop + 'static) {
+        self.desktop = Some(Box::new(desktop));
+    }
+
+    fn set(&mut self, pieces: Vec<String>, lines: bool) {
         self.pieces = pieces;
         self.lines = lines;
+    }
+
+    /// Brings the clipboard up to date before something is taken from it.
+    /// Someone else may have copied since we did, and then our pieces are
+    /// stale: what the desktop holds is one piece of text, and it is not
+    /// made of lines.
+    pub fn refresh(&mut self) {
+        let Some(text) = self.desktop.as_mut().and_then(|desktop| desktop.read()) else {
+            return;
+        };
+        if text != self.text() {
+            self.set(vec![text], false);
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -56,7 +92,8 @@ impl Clipboard {
 
     /// Takes what the cursors cover. With nothing selected, whole lines are
     /// taken, which is what every editor with this binding does; a line under
-    /// several cursors is taken once, however many of them sit on it.
+    /// several cursors is taken once, however many of them sit on it. What
+    /// was taken goes to the desktop's clipboard as well.
     pub fn copy_from(&mut self, text: &Text, selections: &SelectionSet) {
         let lines = selections.iter().all(Selection::is_empty);
         let pieces = match lines {
@@ -77,6 +114,10 @@ impl Clipboard {
                 .collect(),
         };
         self.set(pieces, lines);
+        let copied = self.text();
+        if let Some(desktop) = &mut self.desktop {
+            desktop.write(&copied);
+        }
     }
 
     /// Removes what `copy_from` just took. Lines go one change per line

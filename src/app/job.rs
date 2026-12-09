@@ -1,6 +1,6 @@
 //! Background work. A job is a thread that owns nothing but what it
 //! was handed and reports back through the one channel the main loop waits
-//! on. The editor is never touched from a worker: a report is data, and what
+//! on. The application is never touched from a worker: a report is data, and what
 //! to do with it is decided on arrival.
 
 use std::collections::HashMap;
@@ -11,8 +11,6 @@ use std::thread;
 use std::time::Duration;
 
 use super::input::Input;
-use super::panel::picker::Candidate;
-use super::workspace::BufferId;
 use crate::buffer::syntax::Fresh;
 
 /// What the main loop wakes up for: a keystroke or the like from the
@@ -25,12 +23,12 @@ pub enum Message {
     Remote(Remote),
     /// A signal that asks the process to end: SIGTERM, SIGHUP, SIGINT.
     /// Not a command — nobody at the keyboard asked for it, and it is not
-    /// for the palette — and not a report, the editor did no work for it.
+    /// for the palette — and not a report, the application did no work for it.
     Terminate,
 }
 
 /// A line from the socket, and where its answer goes. The line is
-/// read by the loop, not here: the editor's layer knows nothing of the
+/// read by the loop, not here: the application knows nothing of the
 /// language it is written in.
 #[derive(Debug)]
 pub struct Remote {
@@ -38,18 +36,16 @@ pub struct Remote {
     pub reply: Sender<String>,
 }
 
-/// The editor's own work coming back to it. Not a command: nobody asks for
+/// The application's own work coming back to it. Not a command: nobody asks for
 /// a report, it is not nameable, and it may be stale by the time it arrives.
 #[derive(Debug)]
 pub enum Report {
-    /// A batch of a picker's candidates.
-    Candidates { job: JobId, batch: Vec<Candidate> },
     /// The syntax tree of a buffer's text, parsed again after an edit. The
     /// buffer checks for itself whether it still wants this tree.
-    Parsed { buffer: BufferId, fresh: Fresh },
-    /// The file behind a buffer is not what it was; the editor checks for
-    /// itself whether that matters.
-    FileChanged(BufferId),
+    Parsed(Fresh),
+    /// The file behind a buffer is not what it was; the application checks
+    /// for itself whether that matters.
+    FileChanged,
     /// A watcher that was asked to look has looked. Whatever it saw was
     /// reported before this.
     Looked(JobId),
@@ -211,7 +207,11 @@ impl Jobs {
     /// Asks every watcher to look now rather than at its next turn. Each
     /// answers with `Looked`, and is pending until it has.
     pub fn look_now(&mut self) {
-        for wake in self.live.values_mut().filter_map(|live| live.watcher.as_mut()) {
+        for wake in self
+            .live
+            .values_mut()
+            .filter_map(|live| live.watcher.as_mut())
+        {
             // A watcher that cannot be woken has died, and says `Ended`.
             if !wake.asked && wake.tx.send(()).is_ok() {
                 wake.asked = true;
@@ -220,7 +220,11 @@ impl Jobs {
     }
 
     pub fn looked(&mut self, id: JobId) {
-        if let Some(wake) = self.live.get_mut(&id).and_then(|live| live.watcher.as_mut()) {
+        if let Some(wake) = self
+            .live
+            .get_mut(&id)
+            .and_then(|live| live.watcher.as_mut())
+        {
             wake.asked = false;
         }
     }
@@ -260,17 +264,10 @@ mod tests {
     fn a_worker_reports_and_then_says_it_has_ended() {
         let (mut jobs, rx) = Jobs::new();
         let id = jobs.spawn(|worker| {
-            worker.report(Report::Candidates {
-                job: worker.id(),
-                batch: vec![Candidate::plain("one")],
-            });
+            worker.report(Report::FileChanged);
         });
 
-        assert!(matches!(
-            next_report(&rx),
-            Report::Candidates { job, batch }
-                if job == id && batch == [Candidate::plain("one")]
-        ));
+        assert!(matches!(next_report(&rx), Report::FileChanged));
         assert!(matches!(next_report(&rx), Report::Ended(job) if job == id));
     }
 
@@ -304,10 +301,7 @@ mod tests {
     const NEVER: Duration = Duration::from_secs(3600);
 
     fn found() -> Option<Report> {
-        Some(Report::Candidates {
-            job: JobId::default(),
-            batch: Vec::new(),
-        })
+        Some(Report::FileChanged)
     }
 
     #[test]
@@ -318,7 +312,7 @@ mod tests {
 
         jobs.look_now();
         assert!(jobs.any_pending());
-        assert!(matches!(next_report(&rx), Report::Candidates { .. }));
+        assert!(matches!(next_report(&rx), Report::FileChanged));
         assert!(matches!(next_report(&rx), Report::Looked(job) if job == id));
 
         jobs.looked(id);
@@ -337,7 +331,7 @@ mod tests {
         loop {
             match next_report(&rx) {
                 Report::Ended(job) => break assert_eq!(job, id),
-                Report::Candidates { .. } | Report::Looked(_) => {}
+                Report::FileChanged | Report::Looked(_) => {}
                 other => panic!("unexpected {other:?}"),
             }
         }

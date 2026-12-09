@@ -14,15 +14,15 @@ use std::thread;
 use anyhow::{Context, Result, bail};
 use crossterm::event::Event;
 
-use super::app;
+use super::event_loop;
 use super::launch::Outcome;
 #[cfg(debug_assertions)]
 use super::sandbox;
 use super::scenario::{self, Instruction};
 #[cfg(debug_assertions)]
 use super::screen::Screen;
-use crate::editor::Editor;
-use crate::editor::job::{Message, Remote};
+use crate::app::App;
+use crate::app::job::{Message, Remote};
 
 /// Listens at `path` and serves each connection on a thread of its own.
 /// A socket left there by an earlier run is replaced; anything else at the
@@ -147,7 +147,7 @@ impl Server {
 
     /// `terminal` is the terminal's size: a frame it cannot show whole is
     /// refused rather than shown in part.
-    pub fn answer(&mut self, editor: &mut Editor, line: &str, terminal: (usize, usize)) -> String {
+    pub fn answer(&mut self, app: &mut App, line: &str, terminal: (usize, usize)) -> String {
         match Command::parse(line) {
             Err(error) => format!("error: {error:#}\n"),
             Ok(None) => "ok\n".to_owned(),
@@ -160,7 +160,7 @@ impl Server {
                 if let Some(error) = self.size.and_then(|wanted| too_small(terminal, wanted)) {
                     return error;
                 }
-                let grid = sandbox::grid(editor, self.frame_size(terminal));
+                let grid = sandbox::grid(app, self.frame_size(terminal));
                 Screen::of(&grid).write()
             }
             #[cfg(not(debug_assertions))]
@@ -168,13 +168,13 @@ impl Server {
                 "error: the screen is read in the debug build only\n".to_owned()
             }
             Ok(Some(Command::Input(events))) => {
-                if let Err(error) = app::handle_all(events, editor) {
+                if let Err(error) = event_loop::handle_all(events, app) {
                     return format!("error: {error:#}\n");
                 }
                 // The editor leaving is the answer: the loop ends after this
                 // and the connection goes with it.
-                if editor.exit().is_some() {
-                    return match Outcome::of(editor) {
+                if app.exit().is_some() {
+                    return match Outcome::of(app) {
                         Ok(outcome) => scenario::outcome(&outcome),
                         Err(error) => format!("error: {error:#}\n"),
                     };
@@ -182,7 +182,7 @@ impl Server {
                 "ok\n".to_owned()
             }
             Ok(Some(Command::Wait)) => {
-                editor.finish_jobs();
+                app.finish_jobs();
                 "ok\n".to_owned()
             }
             Ok(Some(Command::Size(width, height))) => {
@@ -226,19 +226,19 @@ mod tests {
     #[test]
     fn the_server_takes_input_wait_and_size_and_refuses_the_rest() {
         let mut server = Server::new();
-        let mut editor = Editor::new(Buffer::default());
+        let mut app = App::new(Buffer::default());
         let terminal = (80, 24);
         assert_eq!(server.frame_size(terminal), terminal);
         // As the loop does before the first line arrives.
-        editor.resize(terminal.0, terminal.1);
+        app.resize(terminal.0, terminal.1);
 
-        assert_eq!(server.answer(&mut editor, "type \"ab\"", terminal), "ok\n");
-        assert_eq!(server.answer(&mut editor, "wait", terminal), "ok\n");
-        assert_eq!(server.answer(&mut editor, "size 40 6", terminal), "ok\n");
+        assert_eq!(server.answer(&mut app, "type \"ab\"", terminal), "ok\n");
+        assert_eq!(server.answer(&mut app, "wait", terminal), "ok\n");
+        assert_eq!(server.answer(&mut app, "size 40 6", terminal), "ok\n");
         assert_eq!(server.frame_size(terminal), (40, 6));
         assert_eq!(server.frame_size((30, 30)), (30, 6));
 
-        let answer = server.answer(&mut editor, "size 100 5", terminal);
+        let answer = server.answer(&mut app, "size 100 5", terminal);
         assert!(
             answer.starts_with("error: the terminal is 80×24, too small"),
             "{answer}"
@@ -248,14 +248,14 @@ mod tests {
         // The screen comes whole every time, whatever was asked before; a
         // terminal that shrank since `size` is refused as `size` would
         // have been.
-        let answer = server.answer(&mut editor, "screen", terminal);
+        let answer = server.answer(&mut app, "screen", terminal);
         assert!(
             answer.starts_with("screen 40 6\n0 text|1 ab\n0 mark|"),
             "{answer}"
         );
         assert!(answer.ends_with("end\n"), "{answer}");
-        assert_eq!(server.answer(&mut editor, "screen", terminal), answer);
-        let answer = server.answer(&mut editor, "screen", (30, 30));
+        assert_eq!(server.answer(&mut app, "screen", terminal), answer);
+        let answer = server.answer(&mut app, "screen", (30, 30));
         assert!(
             answer.starts_with("error: the terminal is 30×30"),
             "{answer}"
@@ -282,7 +282,7 @@ mod tests {
             "?exit 0",
             "?bogus",
         ] {
-            let answer = server.answer(&mut editor, line, terminal);
+            let answer = server.answer(&mut app, line, terminal);
             assert!(
                 answer.starts_with("error: a `%`, `?` or `---` line"),
                 "{line}: {answer}"
@@ -291,19 +291,16 @@ mod tests {
         // The text is unsaved, so quitting asks first; the answer that
         // quits is answered with the outcome. Input on the same line after
         // the exit is refused, as the headless run refuses it.
-        assert_eq!(server.answer(&mut editor, "key Ctrl+Q", terminal), "ok\n");
+        assert_eq!(server.answer(&mut app, "key Ctrl+Q", terminal), "ok\n");
         assert_eq!(
-            server.answer(&mut editor, "type \"qx\"", terminal),
+            server.answer(&mut app, "type \"qx\"", terminal),
             "error: input after the editor has exited\n"
         );
-        let mut editor = Editor::new(Buffer::default());
-        editor.resize(terminal.0, terminal.1);
-        assert_eq!(server.answer(&mut editor, "type \"ab\"", terminal), "ok\n");
-        assert_eq!(server.answer(&mut editor, "key Ctrl+Q", terminal), "ok\n");
-        assert_eq!(
-            server.answer(&mut editor, "type \"q\"", terminal),
-            "exit 0\n"
-        );
+        let mut app = App::new(Buffer::default());
+        app.resize(terminal.0, terminal.1);
+        assert_eq!(server.answer(&mut app, "type \"ab\"", terminal), "ok\n");
+        assert_eq!(server.answer(&mut app, "key Ctrl+Q", terminal), "ok\n");
+        assert_eq!(server.answer(&mut app, "type \"q\"", terminal), "exit 0\n");
     }
 
     #[test]

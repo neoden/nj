@@ -10,7 +10,6 @@
 size 40 16
 paste "fn main() {}"
 key Ctrl+Shift+P
-wait
 type "lang"
 
 --- the palette narrowed to the one command
@@ -26,7 +25,6 @@ type "lang"
 15| 1/27 …cratch]* · Text · 1 lines · 1:13
 
 key Enter
-wait
 
 --- the language list in its place, the palette gone
  2|────────────────────────────────────────

@@ -1,11 +1,15 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use super::style::{Ink, Mark};
-use super::ui_layout::Area;
-use super::workspace::BufferId;
+use super::dialogue::Dialogue;
+use super::edit::CursorHistory;
+use super::occurrences::Occurrences;
+use super::search::Search;
 use crate::buffer::Buffer;
 use crate::buffer::syntax::Token;
+use crate::canvas::Area;
+use crate::canvas::line::LineHighlight;
+use crate::canvas::style::Ink;
 use crate::text::anchor::{Anchor, Bias, Version};
 use crate::text::layout;
 use crate::text::movement::{self, Direction, Motion};
@@ -13,61 +17,6 @@ use crate::text::selection::{Selection, SelectionSet};
 
 /// Rows kept between the cursor and the edge of the screen while scrolling.
 const SCROLL_MARGIN: usize = 2;
-
-/// Where selections, carets, search hits and syntax tokens fall on one
-/// line, in display columns. A cell under several marks takes the topmost;
-/// a cell inside several tokens takes the innermost.
-#[derive(Debug, Default)]
-pub struct LineHighlight {
-    matched: Vec<Range<usize>>,
-    selected: Vec<Range<usize>>,
-    carets: Vec<usize>,
-    /// The line a lone bare cursor sits on.
-    current: bool,
-    /// In the order the query gave them: a token inside another comes
-    /// after it.
-    inks: Vec<(Range<usize>, Ink)>,
-}
-
-impl LineHighlight {
-    /// For a panel's field: one caret and what it has selected.
-    pub fn field(caret: usize, selected: Range<usize>) -> Self {
-        Self {
-            carets: vec![caret],
-            selected: (!selected.is_empty())
-                .then_some(selected)
-                .into_iter()
-                .collect(),
-            ..Self::default()
-        }
-    }
-
-    pub fn is_current(&self) -> bool {
-        self.current
-    }
-
-    pub fn ink_at(&self, column: usize) -> Ink {
-        self.inks
-            .iter()
-            .rev()
-            .find(|(range, _)| range.contains(&column))
-            .map_or(Ink::Text, |(_, ink)| *ink)
-    }
-
-    pub fn mark_at(&self, column: usize) -> Mark {
-        if self.carets.contains(&column) {
-            Mark::Cursor
-        } else if self.selected.iter().any(|range| range.contains(&column)) {
-            Mark::Selected
-        } else if self.matched.iter().any(|range| range.contains(&column)) {
-            Mark::Matched
-        } else if self.current {
-            Mark::CurrentLine
-        } else {
-            Mark::None
-        }
-    }
-}
 
 /// One row of the screen: the part of a logical line drawn on it.
 ///
@@ -154,42 +103,54 @@ impl<'a> Window<'a> {
     }
 }
 
-/// A window onto a buffer: the cursors in it, which part of it is on screen,
-/// and the area of the screen it was given. Whatever is derived from the
-/// buffer — the tab width, say — is read from the buffer, not kept here.
+/// The editor of one buffer: the cursors in it, which part of it is on
+/// screen, and the area of the screen it was given. Whatever is derived
+/// from the buffer — the tab width, say — is read from the buffer, not kept
+/// here. Declared in this file so that the fields stay private to it: the
+/// commands, in the files beside it, move the cursors through `place` and
+/// `put` only.
 #[derive(Debug)]
-pub struct View {
-    pub buffer: BufferId,
+pub struct Editor {
     /// Written only by `place` and `put`, so that a command cannot move the
     /// cursors and forget what the move owes the screen.
     selections: SelectionSet,
-    /// The buffer version the selections are positions in. The view in focus
-    /// is kept current by the editor; any other is brought up to date when it
-    /// is next looked at.
+    /// The buffer version the selections are positions in. An editor that
+    /// makes an edit stays current; another on the same buffer is brought
+    /// up to date when it is next looked at.
     seen: Version,
     top_line: usize,
     /// Which row of `top_line` is the first on screen; zero without soft
     /// wrap. Read through `top`, since the line may have lost rows since.
     top_index: usize,
-    pub left_column: usize,
-    /// Soft wrap: a line wider than the view takes several rows.
+    pub(super) left_column: usize,
+    /// Soft wrap: a line wider than the editor takes several rows.
     wrap: bool,
     /// Assigned from outside; the gutter is carved out of it.
-    pub area: Area,
-    pub gutter: usize,
+    pub(super) area: Area,
+    pub(super) gutter: usize,
+    /// The run of `Ctrl+D` going on, if one is.
+    pub(super) occurrences: Option<Occurrences>,
+    pub(super) search: Search,
+    /// Where the cursors stood around the steps of the buffer's history.
+    pub(super) history: CursorHistory,
+    /// The conversation going on with the person at the keyboard, if one
+    /// is.
+    pub(super) dialogue: Option<Dialogue>,
+    /// How many steps of conversations have begun; the number of the one
+    /// going on.
+    pub(super) step: u64,
 }
 
 /// The gutter holds the line number and a space after it.
-pub fn gutter_width(line_count: usize) -> usize {
+fn gutter_width(line_count: usize) -> usize {
     digits(line_count) + 1
 }
 
-impl View {
+impl Editor {
     /// Onto `buffer`, at its current version. The gutter is sized from the
     /// start, so a frame composed before the first `resize` still has one.
-    pub fn new(id: BufferId, buffer: &Buffer) -> Self {
+    pub fn new(buffer: &Buffer) -> Self {
         Self {
-            buffer: id,
             selections: SelectionSet::single(0),
             seen: buffer.version(),
             top_line: 0,
@@ -198,13 +159,21 @@ impl View {
             wrap: false,
             area: Area::default(),
             gutter: gutter_width(buffer.text().line_count()),
+            occurrences: None,
+            search: Search::default(),
+            history: CursorHistory::default(),
+            dialogue: None,
+            step: 0,
         }
     }
 
     /// Carries the selections forward through whatever was done to the
-    /// buffer since they were last placed. A view left behind for longer than
-    /// the journal reaches loses its place and starts over at the top.
-    pub fn catch_up(&mut self, buffer: &Buffer) {
+    /// buffer since they were last placed, by the buffer's journal. `bias`
+    /// says where a cursor goes when a change lands on it: to the start of
+    /// what took the place of the text around it, or to the end. Cursors
+    /// left behind for longer than the journal reaches lose their place and
+    /// start over at the top.
+    pub(super) fn catch_up(&mut self, buffer: &Buffer, bias: Bias) {
         if self.seen == buffer.version() {
             return;
         }
@@ -212,7 +181,7 @@ impl View {
             let anchor = Anchor {
                 version: self.seen,
                 offset,
-                bias: Bias::After,
+                bias,
             };
             buffer.resolve(anchor).unwrap_or(0)
         };
@@ -226,16 +195,21 @@ impl View {
 
     /// The selections were just placed in the buffer's current text, by
     /// whoever changed it; there is nothing to catch up on.
-    pub fn mark_current(&mut self, buffer: &Buffer) {
+    pub(super) fn mark_current(&mut self, buffer: &Buffer) {
         self.seen = buffer.version();
+    }
+
+    /// Whether the text has changed since the selections were last placed.
+    pub(super) fn is_behind(&self, buffer: &Buffer) -> bool {
+        self.seen != buffer.version()
     }
 
     /// A new area means a new window onto the text, so what is scrolled
     /// into it is worked out again here rather than by whoever resized: a
     /// smaller screen must still show the cursor, a larger one must not
-    /// keep a top line that leaves the bottom empty. Called every frame, so
-    /// an unchanged area changes nothing, or a wheel scroll would be undone.
-    pub fn resize(&mut self, area: Area, buffer: &Buffer) {
+    /// keep a top line that leaves the bottom empty. An unchanged area
+    /// changes nothing, or a wheel scroll would be undone.
+    pub(super) fn resize(&mut self, area: Area, buffer: &Buffer) {
         let gutter = gutter_width(buffer.text().line_count());
         if area == self.area && gutter == self.gutter {
             return;
@@ -243,6 +217,13 @@ impl View {
         self.area = area;
         self.gutter = gutter;
         self.scroll_to_cursor(buffer);
+    }
+
+    /// The text has changed, and with it, perhaps, how many digits the
+    /// line numbers take. Whoever calls this goes on to bring the cursor
+    /// on screen, in the width that is left.
+    pub(super) fn fit_gutter(&mut self, buffer: &Buffer) {
+        self.gutter = gutter_width(buffer.text().line_count());
     }
 
     /// Columns of text, excluding the gutter.
@@ -262,7 +243,7 @@ impl View {
     }
 
     /// The display columns of its line that a row shows. Without soft wrap
-    /// that is the width of the view from where it is scrolled to. With
+    /// that is the width of the editor from where it is scrolled to. With
     /// it, a row ends where the next row of the line starts, which may be
     /// short of the width; the last row has the whole width.
     pub fn columns(&self, buffer: &Buffer, row: Row) -> Range<usize> {
@@ -280,7 +261,9 @@ impl View {
         if !self.wrap {
             return None;
         }
-        self.row_starts(buffer, row.line).get(row.index + 1).copied()
+        self.row_starts(buffer, row.line)
+            .get(row.index + 1)
+            .copied()
     }
 
     /// The place in a row nearest to a column of its line. Where the row
@@ -328,7 +311,7 @@ impl View {
         self.rows_before(buffer, last, self.height().saturating_sub(1))
     }
 
-    pub fn next_row(&self, buffer: &Buffer, row: Row) -> Option<Row> {
+    fn next_row(&self, buffer: &Buffer, row: Row) -> Option<Row> {
         // The line's last row again when there is none after it.
         let next = self.row(buffer, row.line, row.index + 1);
         if next.index > row.index {
@@ -338,7 +321,7 @@ impl View {
         (line < buffer.text().line_count()).then(|| self.row(buffer, line, 0))
     }
 
-    pub fn previous_row(&self, buffer: &Buffer, row: Row) -> Option<Row> {
+    fn previous_row(&self, buffer: &Buffer, row: Row) -> Option<Row> {
         if row.index > 0 {
             return Some(self.row(buffer, row.line, row.index - 1));
         }
@@ -348,7 +331,7 @@ impl View {
 
     /// The row an offset falls on: the last one that starts at its column
     /// or before it.
-    pub fn row_of(&self, buffer: &Buffer, offset: usize) -> Row {
+    fn row_of(&self, buffer: &Buffer, offset: usize) -> Row {
         let text = buffer.text();
         let line = text.line_of(offset);
         if !self.wrap {
@@ -396,7 +379,7 @@ impl View {
 
     /// Moves the screen `delta` rows down the document, or up it when
     /// negative, as far as there are rows to go.
-    pub fn scroll_rows(&mut self, delta: isize, buffer: &Buffer) {
+    pub(super) fn scroll_rows(&mut self, delta: isize, buffer: &Buffer) {
         let max = self.max_top(buffer);
         let mut top = self.top(buffer).map_or(max, |top| top.min(max));
         if delta < 0 {
@@ -416,7 +399,7 @@ impl View {
     /// text allows: no empty space is shown past either end of it. Rows
     /// that do not fit on the screen are shown from the first, under the
     /// margin.
-    pub fn center(&mut self, buffer: &Buffer, start: usize, end: usize) {
+    pub(super) fn center(&mut self, buffer: &Buffer, start: usize, end: usize) {
         let height = self.height();
         let first = self.row_of(buffer, start);
         let last = self.row_of(buffer, end);
@@ -435,7 +418,7 @@ impl View {
 
     /// Turns soft wrap on or off. The rows are other rows now, so the
     /// screen is scrolled to the cursor again.
-    pub fn toggle_wrap(&mut self, buffer: &Buffer) {
+    pub(super) fn toggle_wrap(&mut self, buffer: &Buffer) {
         self.wrap = !self.wrap;
         self.scroll_to_cursor(buffer);
     }
@@ -447,7 +430,7 @@ impl View {
     /// Puts the cursors somewhere else and brings the primary one on screen.
     /// A command that moves them goes through here, so that a cursor left
     /// off screen is not something it can forget.
-    pub fn place(&mut self, buffer: &Buffer, selections: SelectionSet) {
+    pub(super) fn place(&mut self, buffer: &Buffer, selections: SelectionSet) {
         self.selections = selections;
         self.scroll_to_cursor(buffer);
     }
@@ -455,11 +438,11 @@ impl View {
     /// Puts the cursors somewhere else and leaves the screen where it is:
     /// for a command whose cursors are already on screen, or that must not
     /// move it. Calling this instead of `place` says so.
-    pub fn put(&mut self, selections: SelectionSet) {
+    pub(super) fn put(&mut self, selections: SelectionSet) {
         self.selections = selections;
     }
 
-    pub fn move_selections(&mut self, buffer: &Buffer, motion: Motion, extend: bool) {
+    pub(super) fn move_selections(&mut self, buffer: &Buffer, motion: Motion, extend: bool) {
         let moved = self
             .selections
             .mapped(|selection| self.move_selection(buffer, selection, motion, extend));
@@ -530,7 +513,7 @@ impl View {
         let cell = goal.saturating_sub(row.start_column);
         // A goal further on than a wrapped row is wide lies past the end
         // of the line. Its cell is the one it would be in were the line
-        // that long, wrapping at every width of the view on the way: a
+        // that long, wrapping at every width of the editor on the way: a
         // guess, a cell off for every row above that ended short.
         let cell = match self.wrap {
             true => cell.checked_rem(self.width()).unwrap_or(0),
@@ -568,7 +551,7 @@ impl View {
     /// when the column has grown the other way, shrinks it from that end:
     /// `Up` after three `Down`s takes the lowest cursor back rather than
     /// adding a fourth above, as every editor with this binding does.
-    pub fn add_cursor(&mut self, buffer: &Buffer, direction: Direction) {
+    pub(super) fn add_cursor(&mut self, buffer: &Buffer, direction: Direction) {
         let far = match direction {
             Direction::Forward => 0,
             Direction::Backward => self.selections.len() - 1,
@@ -615,14 +598,14 @@ impl View {
 
     /// Brings the primary cursor back on screen, keeping a margin above and
     /// below it where the document allows.
-    pub fn scroll_to_cursor(&mut self, buffer: &Buffer) {
+    pub(super) fn scroll_to_cursor(&mut self, buffer: &Buffer) {
         self.reveal(buffer, self.selections.primary().head);
     }
 
     /// Scrolls as little as it takes for `offset` to be on screen, with the
     /// margin. The primary is not the only thing worth showing: a cursor
     /// just added below the screen is, too.
-    pub fn reveal(&mut self, buffer: &Buffer, offset: usize) {
+    pub(super) fn reveal(&mut self, buffer: &Buffer, offset: usize) {
         let row = self.row_of(buffer, offset);
         let margin = SCROLL_MARGIN.min(self.height().saturating_sub(1) / 2);
 
@@ -720,7 +703,7 @@ impl View {
 
     /// Translates a click into a byte offset. Rows past the last one land on
     /// the last row, as they do in any editor.
-    pub fn offset_at_screen(&self, buffer: &Buffer, row: usize, column: usize) -> usize {
+    pub(super) fn offset_at_screen(&self, buffer: &Buffer, row: usize, column: usize) -> usize {
         let rows: Vec<Row> = self.rows(buffer).collect();
         let Some(row) = rows.get(row).or(rows.last()) else {
             return 0;
@@ -736,44 +719,49 @@ fn digits(n: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::super::ui_layout::UiLayout;
     use super::*;
+    use crate::canvas::style::Mark;
     use crate::text::Text;
 
     fn buf(content: &str) -> Buffer {
         Buffer::from_text(Text::from_str(content))
     }
 
-    /// The view a terminal of this size gives a one-line buffer, with no
+    /// The editor a terminal of this size gives a one-line buffer, with no
     /// panel open: the status bar takes a row and the gutter two columns.
-    fn view(width: usize, height: usize) -> View {
+    fn editor(width: usize, height: usize) -> Editor {
         let buffer = Buffer::default();
-        let mut view = View::new(BufferId::FIRST, &buffer);
-        fit(&mut view, width, height, &buffer);
-        view
+        let mut editor = Editor::new(&buffer);
+        fit(&mut editor, width, height, &buffer);
+        editor
     }
 
-    fn fit(view: &mut View, width: usize, height: usize, buffer: &Buffer) {
-        let ui_layout = UiLayout::divide(width, height, 0);
-        view.resize(ui_layout.text, buffer);
+    fn fit(editor: &mut Editor, width: usize, height: usize, buffer: &Buffer) {
+        let area = Area {
+            x: 0,
+            y: 0,
+            width,
+            height: height - 1,
+        };
+        editor.resize(area, buffer);
     }
 
     /// Columns of text, whatever the gutter takes.
-    fn set_width(view: &mut View, columns: usize) {
-        view.area.width = view.gutter + columns;
+    fn set_width(editor: &mut Editor, columns: usize) {
+        editor.area.width = editor.gutter + columns;
     }
 
     #[test]
     fn gutter_grows_with_the_line_count() {
-        let mut view = view(80, 24);
-        fit(&mut view, 80, 24, &buf(&"x\n".repeat(8)));
-        assert_eq!(view.gutter, 2);
-        assert_eq!(view.width(), 78);
-        assert_eq!(view.height(), 23);
+        let mut editor = editor(80, 24);
+        fit(&mut editor, 80, 24, &buf(&"x\n".repeat(8)));
+        assert_eq!(editor.gutter, 2);
+        assert_eq!(editor.width(), 78);
+        assert_eq!(editor.height(), 23);
 
-        fit(&mut view, 80, 24, &buf(&"x\n".repeat(999)));
-        assert_eq!(view.gutter, 5);
-        assert_eq!(view.width(), 75);
+        fit(&mut editor, 80, 24, &buf(&"x\n".repeat(999)));
+        assert_eq!(editor.gutter, 5);
+        assert_eq!(editor.width(), 75);
     }
 
     /// The window changed, so what it shows is worked out again: a screen
@@ -783,26 +771,26 @@ mod tests {
     #[test]
     fn resizing_keeps_the_cursor_on_screen_and_the_document_on_it() {
         let buffer = buf(&"line\n".repeat(50));
-        let mut view = view_of(&buffer, 0);
-        view.selections = SelectionSet::single(40 * 5);
-        assert_eq!(view.top_line, 0);
+        let mut editor = editor_of(&buffer, 0);
+        editor.selections = SelectionSet::single(40 * 5);
+        assert_eq!(editor.top_line, 0);
 
-        fit(&mut view, 80, 10, &buffer);
-        assert!(view.top_line + view.height() > 40);
-        assert!(view.top_line <= 40);
+        fit(&mut editor, 80, 10, &buffer);
+        assert!(editor.top_line + editor.height() > 40);
+        assert!(editor.top_line <= 40);
 
-        view.scroll_rows(-10, &buffer);
-        let scrolled = view.top_line;
-        fit(&mut view, 80, 10, &buffer);
-        assert_eq!(view.top_line, scrolled);
+        editor.scroll_rows(-10, &buffer);
+        let scrolled = editor.top_line;
+        fit(&mut editor, 80, 10, &buffer);
+        assert_eq!(editor.top_line, scrolled);
 
-        view.scroll_rows(99, &buffer);
-        fit(&mut view, 80, 200, &buffer);
-        assert_eq!(view.top_line, 0);
+        editor.scroll_rows(99, &buffer);
+        fit(&mut editor, 80, 200, &buffer);
+        assert_eq!(editor.top_line, 0);
     }
 
-    fn visible_lines(view: &View, buffer: &Buffer) -> Range<usize> {
-        let rows: Vec<_> = view.rows(buffer).collect();
+    fn visible_lines(editor: &Editor, buffer: &Buffer) -> Range<usize> {
+        let rows: Vec<_> = editor.rows(buffer).collect();
         match (rows.first(), rows.last()) {
             (Some(first), Some(last)) => first.line..last.line + 1,
             _ => 0..0,
@@ -812,57 +800,57 @@ mod tests {
     #[test]
     fn visible_lines_stop_at_the_end_of_the_document() {
         let buffer = buf("1\n2\n3\n");
-        let mut view = view(80, 25);
-        assert_eq!(visible_lines(&view, &buffer), 0..4);
+        let mut editor = editor(80, 25);
+        assert_eq!(visible_lines(&editor, &buffer), 0..4);
 
-        view.area.height = 2;
-        assert_eq!(visible_lines(&view, &buffer), 0..2);
+        editor.area.height = 2;
+        assert_eq!(visible_lines(&editor, &buffer), 0..2);
 
-        view.top_line = 3;
-        assert_eq!(visible_lines(&view, &buffer), 3..4);
+        editor.top_line = 3;
+        assert_eq!(visible_lines(&editor, &buffer), 3..4);
     }
 
     #[test]
     fn scrolling_stops_with_the_last_line_at_the_bottom() {
         let buffer = buf("1\n2\n3\n4\n5\n6\n7\n8\n9\n10");
-        let mut view = view(80, 5);
-        assert_eq!(view.height(), 4);
+        let mut editor = editor(80, 5);
+        assert_eq!(editor.height(), 4);
 
-        view.scroll_rows(-1, &buffer);
-        assert_eq!(view.top_line, 0);
+        editor.scroll_rows(-1, &buffer);
+        assert_eq!(editor.top_line, 0);
 
-        view.scroll_rows(99, &buffer);
-        assert_eq!(view.top_line, 6);
-        assert_eq!(visible_lines(&view, &buffer), 6..10);
+        editor.scroll_rows(99, &buffer);
+        assert_eq!(editor.top_line, 6);
+        assert_eq!(visible_lines(&editor, &buffer), 6..10);
     }
 
     #[test]
     fn a_document_shorter_than_the_screen_does_not_scroll() {
         let buffer = buf("1\n2\n3");
-        let mut view = view(80, 25);
+        let mut editor = editor(80, 25);
 
-        view.scroll_rows(99, &buffer);
-        assert_eq!(view.top_line, 0);
+        editor.scroll_rows(99, &buffer);
+        assert_eq!(editor.top_line, 0);
     }
 
     #[test]
     fn the_screen_scrolls_sideways_for_the_cursor() {
         let buffer = buf("a very long line indeed");
-        let mut view = view_of(&buffer, 0);
-        set_width(&mut view, 10);
+        let mut editor = editor_of(&buffer, 0);
+        set_width(&mut editor, 10);
 
-        view.move_selections(&buffer, Motion::LineEdge(Direction::Forward), false);
-        assert_eq!(view.left_column, buffer.text().len() + 1 - view.width());
+        editor.move_selections(&buffer, Motion::LineEdge(Direction::Forward), false);
+        assert_eq!(editor.left_column, buffer.text().len() + 1 - editor.width());
 
-        view.move_selections(&buffer, Motion::LineEdge(Direction::Backward), false);
-        assert_eq!(view.left_column, 0);
+        editor.move_selections(&buffer, Motion::LineEdge(Direction::Backward), false);
+        assert_eq!(editor.left_column, 0);
     }
 
     #[test]
     fn every_line_is_one_row_without_wrapping() {
         let buffer = buf("a\nb\nc");
-        let view = view(80, 25);
-        let rows: Vec<_> = view.rows(&buffer).collect();
+        let editor = editor(80, 25);
+        let rows: Vec<_> = editor.rows(&buffer).collect();
 
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[1].line, 1);
@@ -876,129 +864,134 @@ mod tests {
     fn centering_puts_the_row_of_a_wrapped_line_in_the_middle() {
         // Thirteen rows of five columns, the last for the caret alone.
         let buffer = buf(&"0123456789".repeat(6));
-        let mut view = view_of(&buffer, 0);
-        view.area.height = 4;
-        set_width(&mut view, 5);
-        view.wrap = true;
-        let shown = |view: &View| view.rows(&buffer).map(|row| row.index).collect::<Vec<_>>();
+        let mut editor = editor_of(&buffer, 0);
+        editor.area.height = 4;
+        set_width(&mut editor, 5);
+        editor.wrap = true;
+        let shown = |editor: &Editor| {
+            editor
+                .rows(&buffer)
+                .map(|row| row.index)
+                .collect::<Vec<_>>()
+        };
 
         // Offset 32 is on row 6: one row over it, two under.
-        view.center(&buffer, 32, 32);
-        assert_eq!(shown(&view), [5, 6, 7, 8]);
+        editor.center(&buffer, 32, 32);
+        assert_eq!(shown(&editor), [5, 6, 7, 8]);
 
         // Rows 2 to 9 do not fit: from the first, under the margin.
-        view.center(&buffer, 10, 49);
-        assert_eq!(shown(&view), [1, 2, 3, 4]);
+        editor.center(&buffer, 10, 49);
+        assert_eq!(shown(&editor), [1, 2, 3, 4]);
     }
 
     #[test]
     fn rows_fill_the_screen_and_stop_at_the_document() {
         let buffer = buf("a\nb\nc\nd\ne\nf\ng\nh");
-        let mut view = view(80, 4);
-        assert_eq!(view.rows(&buffer).count(), 3);
+        let mut editor = editor(80, 4);
+        assert_eq!(editor.rows(&buffer).count(), 3);
 
-        view.top_line = 6;
-        assert_eq!(view.rows(&buffer).count(), 2);
+        editor.top_line = 6;
+        assert_eq!(editor.rows(&buffer).count(), 2);
     }
 
     #[test]
     fn rows_walk_forwards_and_backwards() {
         let buffer = buf("a\nb\nc");
-        let view = view(80, 25);
+        let editor = editor(80, 25);
 
-        let first = view.row_of(&buffer, 0);
+        let first = editor.row_of(&buffer, 0);
         assert_eq!(first.line, 0);
-        assert_eq!(view.previous_row(&buffer, first), None);
+        assert_eq!(editor.previous_row(&buffer, first), None);
 
-        let second = view.next_row(&buffer, first).unwrap();
+        let second = editor.next_row(&buffer, first).unwrap();
         assert_eq!(second.line, 1);
-        assert_eq!(view.previous_row(&buffer, second), Some(first));
+        assert_eq!(editor.previous_row(&buffer, second), Some(first));
 
-        let last = view.row_of(&buffer, 4);
+        let last = editor.row_of(&buffer, 4);
         assert_eq!(last.line, 2);
-        assert_eq!(view.next_row(&buffer, last), None);
+        assert_eq!(editor.next_row(&buffer, last), None);
     }
 
-    fn view_of(buffer: &Buffer, offset: usize) -> View {
-        let mut view = view(80, 25);
-        fit(&mut view, 80, 25, buffer);
-        view.selections = SelectionSet::single(offset);
-        view
+    fn editor_of(buffer: &Buffer, offset: usize) -> Editor {
+        let mut editor = editor(80, 25);
+        fit(&mut editor, 80, 25, buffer);
+        editor.selections = SelectionSet::single(offset);
+        editor
     }
 
     #[test]
     fn vertical_movement_keeps_the_column() {
         let buffer = buf("hello\nworld");
-        let mut view = view_of(&buffer, 3);
+        let mut editor = editor_of(&buffer, 3);
 
-        view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
-        assert_eq!(view.selections.primary().head, 9);
+        editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().head, 9);
 
-        view.move_selections(&buffer, Motion::Row(Direction::Backward), false);
-        assert_eq!(view.selections.primary().head, 3);
+        editor.move_selections(&buffer, Motion::Row(Direction::Backward), false);
+        assert_eq!(editor.selections.primary().head, 3);
     }
 
     #[test]
     fn a_short_line_does_not_lose_the_goal_column() {
         let buffer = buf("longest line\nx\nanother long line");
-        let mut view = view_of(&buffer, 8);
+        let mut editor = editor_of(&buffer, 8);
 
-        view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
-        assert_eq!(view.selections.primary().head, 14);
-        assert_eq!(view.selections.primary().goal_column, Some(8));
+        editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().head, 14);
+        assert_eq!(editor.selections.primary().goal_column, Some(8));
 
-        view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
-        assert_eq!(view.selections.primary().head, 15 + 8);
+        editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().head, 15 + 8);
     }
 
     #[test]
     fn the_goal_column_is_measured_in_display_columns() {
         let buffer = buf("\tx\nyyyyy");
-        let mut view = view_of(&buffer, 1);
+        let mut editor = editor_of(&buffer, 1);
 
         // The tab occupies columns 0..4, so `x` sits at column 4.
-        view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
-        assert_eq!(view.selections.primary().head, 3 + 4);
+        editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().head, 3 + 4);
     }
 
     #[test]
     fn horizontal_movement_forgets_the_goal_column() {
         let buffer = buf("hello\nworld");
-        let mut view = view_of(&buffer, 3);
+        let mut editor = editor_of(&buffer, 3);
 
-        view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
-        assert!(view.selections.primary().goal_column.is_some());
+        editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+        assert!(editor.selections.primary().goal_column.is_some());
 
-        view.move_selections(&buffer, Motion::Grapheme(Direction::Forward), false);
-        assert_eq!(view.selections.primary().goal_column, None);
+        editor.move_selections(&buffer, Motion::Grapheme(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().goal_column, None);
     }
 
     #[test]
     fn vertical_movement_falls_off_into_the_document_edges() {
         let buffer = buf("aaaa\nbbbb");
-        let mut view = view_of(&buffer, 7);
+        let mut editor = editor_of(&buffer, 7);
 
-        view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
-        assert_eq!(view.selections.primary().head, buffer.text().len());
+        editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().head, buffer.text().len());
 
-        view.move_selections(&buffer, Motion::Row(Direction::Backward), false);
-        assert_eq!(view.selections.primary().head, 2);
+        editor.move_selections(&buffer, Motion::Row(Direction::Backward), false);
+        assert_eq!(editor.selections.primary().head, 2);
     }
 
     #[test]
     fn a_page_moves_a_screenful_of_rows_at_once() {
         let buffer = buf(&"line\n".repeat(100));
-        let mut view = view_of(&buffer, 0);
-        fit(&mut view, 80, 11, &buffer);
+        let mut editor = editor_of(&buffer, 0);
+        fit(&mut editor, 80, 11, &buffer);
 
-        view.move_selections(&buffer, Motion::Page(Direction::Forward), false);
+        editor.move_selections(&buffer, Motion::Page(Direction::Forward), false);
         assert_eq!(
-            buffer.text().line_of(view.selections.primary().head),
-            view.height() - 1
+            buffer.text().line_of(editor.selections.primary().head),
+            editor.height() - 1
         );
 
-        view.move_selections(&buffer, Motion::Page(Direction::Backward), false);
-        assert_eq!(view.selections.primary().head, 0);
+        editor.move_selections(&buffer, Motion::Page(Direction::Backward), false);
+        assert_eq!(editor.selections.primary().head, 0);
     }
 
     /// Near the end a page lands on the last line in its column; a single
@@ -1006,28 +999,28 @@ mod tests {
     #[test]
     fn a_page_short_of_rows_stops_on_the_last_line_in_its_column() {
         let buffer = buf(&("ab\n".repeat(11) + "ab"));
-        // Twelve lines; line 8, column 1, in a view of five rows per page.
-        let mut view = view_of(&buffer, 8 * 3 + 1);
-        fit(&mut view, 80, 6, &buffer);
+        // Twelve lines; line 8, column 1, in an editor of five rows per page.
+        let mut editor = editor_of(&buffer, 8 * 3 + 1);
+        fit(&mut editor, 80, 6, &buffer);
 
-        view.move_selections(&buffer, Motion::Page(Direction::Forward), false);
-        assert_eq!(view.selections.primary().head, 11 * 3 + 1);
+        editor.move_selections(&buffer, Motion::Page(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().head, 11 * 3 + 1);
 
-        view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
-        assert_eq!(view.selections.primary().head, buffer.text().len());
+        editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().head, buffer.text().len());
     }
 
     #[test]
     fn extending_leaves_the_anchor_behind() {
         let buffer = buf("hello");
-        let mut view = view_of(&buffer, 1);
+        let mut editor = editor_of(&buffer, 1);
 
-        view.move_selections(&buffer, Motion::Grapheme(Direction::Forward), true);
-        assert_eq!(view.selections.primary().anchor, 1);
-        assert_eq!(view.selections.primary().head, 2);
+        editor.move_selections(&buffer, Motion::Grapheme(Direction::Forward), true);
+        assert_eq!(editor.selections.primary().anchor, 1);
+        assert_eq!(editor.selections.primary().head, 2);
 
-        view.move_selections(&buffer, Motion::Grapheme(Direction::Forward), false);
-        assert!(view.selections.primary().is_empty());
+        editor.move_selections(&buffer, Motion::Grapheme(Direction::Forward), false);
+        assert!(editor.selections.primary().is_empty());
     }
 
     /// The column of cursors grows from the primary and shrinks back to it
@@ -1037,23 +1030,23 @@ mod tests {
     fn the_column_of_cursors_shrinks_before_it_grows_the_other_way() {
         let buffer = buf("a\nb\nc\nd");
         let heads =
-            |view: &View| -> Vec<usize> { view.selections.iter().map(|s| s.head).collect() };
-        let mut view = view_of(&buffer, 2);
+            |editor: &Editor| -> Vec<usize> { editor.selections.iter().map(|s| s.head).collect() };
+        let mut editor = editor_of(&buffer, 2);
 
-        view.add_cursor(&buffer, Direction::Forward);
-        view.add_cursor(&buffer, Direction::Forward);
-        assert_eq!(heads(&view), [2, 4, 6]);
+        editor.add_cursor(&buffer, Direction::Forward);
+        editor.add_cursor(&buffer, Direction::Forward);
+        assert_eq!(heads(&editor), [2, 4, 6]);
 
-        view.add_cursor(&buffer, Direction::Backward);
-        assert_eq!(heads(&view), [2, 4]);
-        view.add_cursor(&buffer, Direction::Backward);
-        assert_eq!(heads(&view), [2]);
-        view.add_cursor(&buffer, Direction::Backward);
-        assert_eq!(heads(&view), [0, 2]);
-        assert_eq!(view.selections.primary().head, 2);
+        editor.add_cursor(&buffer, Direction::Backward);
+        assert_eq!(heads(&editor), [2, 4]);
+        editor.add_cursor(&buffer, Direction::Backward);
+        assert_eq!(heads(&editor), [2]);
+        editor.add_cursor(&buffer, Direction::Backward);
+        assert_eq!(heads(&editor), [0, 2]);
+        assert_eq!(editor.selections.primary().head, 2);
 
-        view.add_cursor(&buffer, Direction::Forward);
-        assert_eq!(heads(&view), [2]);
+        editor.add_cursor(&buffer, Direction::Forward);
+        assert_eq!(heads(&editor), [2]);
     }
 
     /// Right lands at the end of the selection and Left at its start, from
@@ -1061,52 +1054,56 @@ mod tests {
     #[test]
     fn an_arrow_over_a_selection_collapses_it_to_the_side_it_points_at() {
         let buffer = buf("hello\nworld");
-        let mut view = view_of(&buffer, 1);
-        view.move_selections(&buffer, Motion::Word(Direction::Forward), true);
-        assert_eq!(view.selections.primary().range(), 1..5);
+        let mut editor = editor_of(&buffer, 1);
+        editor.move_selections(&buffer, Motion::Word(Direction::Forward), true);
+        assert_eq!(editor.selections.primary().range(), 1..5);
 
-        view.move_selections(&buffer, Motion::Grapheme(Direction::Forward), false);
-        assert_eq!(view.selections.primary(), Selection::cursor(5));
+        editor.move_selections(&buffer, Motion::Grapheme(Direction::Forward), false);
+        assert_eq!(editor.selections.primary(), Selection::cursor(5));
 
-        view.move_selections(&buffer, Motion::Word(Direction::Backward), true);
-        assert_eq!(view.selections.primary().range(), 0..5);
-        view.move_selections(&buffer, Motion::Grapheme(Direction::Backward), false);
-        assert_eq!(view.selections.primary(), Selection::cursor(0));
+        editor.move_selections(&buffer, Motion::Word(Direction::Backward), true);
+        assert_eq!(editor.selections.primary().range(), 0..5);
+        editor.move_selections(&buffer, Motion::Grapheme(Direction::Backward), false);
+        assert_eq!(editor.selections.primary(), Selection::cursor(0));
 
-        view.move_selections(&buffer, Motion::Word(Direction::Forward), true);
-        view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
-        assert_eq!(view.selections.primary().head, 11);
+        editor.move_selections(&buffer, Motion::Word(Direction::Forward), true);
+        editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+        assert_eq!(editor.selections.primary().head, 11);
     }
 
     #[test]
     fn the_screen_follows_the_cursor() {
         let buffer = buf(&"line\n".repeat(100));
-        let mut view = view_of(&buffer, 0);
-        fit(&mut view, 80, 11, &buffer);
+        let mut editor = editor_of(&buffer, 0);
+        fit(&mut editor, 80, 11, &buffer);
 
         for _ in 0..20 {
-            view.move_selections(&buffer, Motion::Row(Direction::Forward), false);
+            editor.move_selections(&buffer, Motion::Row(Direction::Forward), false);
         }
-        assert_eq!(buffer.text().line_of(view.selections.primary().head), 20);
-        assert_eq!(view.top_line, 20 + SCROLL_MARGIN + 1 - view.height());
+        assert_eq!(buffer.text().line_of(editor.selections.primary().head), 20);
+        assert_eq!(editor.top_line, 20 + SCROLL_MARGIN + 1 - editor.height());
 
-        view.move_selections(&buffer, Motion::Document(Direction::Backward), false);
-        assert_eq!(view.top_line, 0);
+        editor.move_selections(&buffer, Motion::Document(Direction::Backward), false);
+        assert_eq!(editor.top_line, 0);
     }
 
     #[test]
     fn a_caret_and_a_selection_style_their_columns() {
         let buffer = buf("hello");
-        let mut view = view_of(&buffer, 0);
-        view.selections = Selection {
+        let mut editor = editor_of(&buffer, 0);
+        editor.selections = Selection {
             anchor: 1,
             head: 3,
             goal_column: None,
         }
         .into();
 
-        let highlight =
-            view.highlight_line(&buffer, &Window::of(&buffer, 0, 0..view.width()), &[], &[]);
+        let highlight = editor.highlight_line(
+            &buffer,
+            &Window::of(&buffer, 0, 0..editor.width()),
+            &[],
+            &[],
+        );
         let marks: Vec<_> = (0..5).map(|column| highlight.mark_at(column)).collect();
         assert_eq!(
             marks,
@@ -1123,35 +1120,56 @@ mod tests {
     #[test]
     fn the_current_line_needs_a_lone_bare_cursor() {
         let buffer = buf("one\ntwo\n");
-        let mut view = view_of(&buffer, 0);
+        let mut editor = editor_of(&buffer, 0);
 
         assert!(
-            view.highlight_line(&buffer, &Window::of(&buffer, 0, 0..view.width()), &[], &[])
+            editor
+                .highlight_line(
+                    &buffer,
+                    &Window::of(&buffer, 0, 0..editor.width()),
+                    &[],
+                    &[]
+                )
                 .current
         );
         assert!(
-            !view
-                .highlight_line(&buffer, &Window::of(&buffer, 1, 0..view.width()), &[], &[])
+            !editor
+                .highlight_line(
+                    &buffer,
+                    &Window::of(&buffer, 1, 0..editor.width()),
+                    &[],
+                    &[]
+                )
                 .current
         );
 
-        view.selections = Selection {
+        editor.selections = Selection {
             anchor: 0,
             head: 2,
             goal_column: None,
         }
         .into();
         assert!(
-            !view
-                .highlight_line(&buffer, &Window::of(&buffer, 0, 0..view.width()), &[], &[])
+            !editor
+                .highlight_line(
+                    &buffer,
+                    &Window::of(&buffer, 0, 0..editor.width()),
+                    &[],
+                    &[]
+                )
                 .current
         );
 
-        view.selections = SelectionSet::single(0);
-        view.selections.push(Selection::cursor(4));
+        editor.selections = SelectionSet::single(0);
+        editor.selections.push(Selection::cursor(4));
         assert!(
-            !view
-                .highlight_line(&buffer, &Window::of(&buffer, 0, 0..view.width()), &[], &[])
+            !editor
+                .highlight_line(
+                    &buffer,
+                    &Window::of(&buffer, 0, 0..editor.width()),
+                    &[],
+                    &[]
+                )
                 .current
         );
     }
@@ -1160,7 +1178,7 @@ mod tests {
     fn tokens_are_laid_out_in_columns_and_the_inner_one_wins() {
         // A tab before the token shifts it by the tab's width, not its byte.
         let buffer = buf("\tfoo!(x)\n");
-        let view = view_of(&buffer, 0);
+        let editor = editor_of(&buffer, 0);
         let tokens = [
             Token {
                 range: 1..5,
@@ -1176,9 +1194,9 @@ mod tests {
             },
         ];
 
-        let highlight = view.highlight_line(
+        let highlight = editor.highlight_line(
             &buffer,
-            &Window::of(&buffer, 0, 0..view.width()),
+            &Window::of(&buffer, 0, 0..editor.width()),
             &[],
             &tokens,
         );
@@ -1205,8 +1223,8 @@ mod tests {
     #[test]
     fn a_window_scrolled_sideways_cuts_what_reaches_out_of_it() {
         let buffer = buf("\tfoo!(x)\n");
-        let mut view = view_of(&buffer, 0);
-        view.selections.push(Selection {
+        let mut editor = editor_of(&buffer, 0);
+        editor.selections.push(Selection {
             anchor: 2,
             head: 7,
             goal_column: None,
@@ -1217,7 +1235,7 @@ mod tests {
         }];
 
         // `oo!(` of the line: the tab and the `f` are off to the left.
-        let highlight = view.highlight_line(&buffer, &Window::of(&buffer, 0, 5..9), &[], &tokens);
+        let highlight = editor.highlight_line(&buffer, &Window::of(&buffer, 0, 5..9), &[], &tokens);
         let inks: Vec<_> = (5..9).map(|column| highlight.ink_at(column)).collect();
         assert_eq!(
             inks,
@@ -1230,24 +1248,28 @@ mod tests {
     #[test]
     fn the_current_line_runs_to_the_edge_of_the_screen() {
         let buffer = buf("one\ntwo\n");
-        let mut view = view_of(&buffer, 1);
-        set_width(&mut view, 6);
+        let mut editor = editor_of(&buffer, 1);
+        set_width(&mut editor, 6);
 
-        let highlight =
-            view.highlight_line(&buffer, &Window::of(&buffer, 0, 0..view.width()), &[], &[]);
-        assert!((0..view.width()).all(|column| highlight.mark_at(column) != Mark::None));
+        let highlight = editor.highlight_line(
+            &buffer,
+            &Window::of(&buffer, 0, 0..editor.width()),
+            &[],
+            &[],
+        );
+        assert!((0..editor.width()).all(|column| highlight.mark_at(column) != Mark::None));
     }
 
     #[test]
     fn clicks_land_on_the_byte_under_them() {
         let buffer = buf("hello\n\tмир");
-        let view = view(80, 25);
+        let editor = editor(80, 25);
 
-        assert_eq!(view.offset_at_screen(&buffer, 0, 3), 3);
+        assert_eq!(editor.offset_at_screen(&buffer, 0, 3), 3);
         // The tab covers columns 0..4, so column 5 is the second letter.
-        assert_eq!(view.offset_at_screen(&buffer, 1, 5), 6 + 1 + 2);
+        assert_eq!(editor.offset_at_screen(&buffer, 1, 5), 6 + 1 + 2);
         // Clicking past the last row lands on the last row.
-        assert_eq!(view.offset_at_screen(&buffer, 99, 0), 6);
+        assert_eq!(editor.offset_at_screen(&buffer, 99, 0), 6);
     }
 
     #[test]
@@ -1255,12 +1277,55 @@ mod tests {
         // Wide characters of three bytes, far more of them than a click
         // can reach: each takes columns 2n and 2n + 1.
         let buffer = buf(&"日".repeat(1000));
-        let view = view(80, 25);
+        let editor = editor(80, 25);
 
-        assert_eq!(view.offset_at_screen(&buffer, 0, 40), 20 * 3);
+        assert_eq!(editor.offset_at_screen(&buffer, 0, 40), 20 * 3);
         // The second half of a character is still that character.
-        assert_eq!(view.offset_at_screen(&buffer, 0, 41), 20 * 3);
+        assert_eq!(editor.offset_at_screen(&buffer, 0, 41), 20 * 3);
         // Past the end of a short line: the end of it.
-        assert_eq!(view.offset_at_screen(&buf("日本"), 0, 40), 6);
+        assert_eq!(editor.offset_at_screen(&buf("日本"), 0, 40), 6);
+    }
+
+    /// Two editors on one buffer keep their own cursors, and the one that
+    /// did not make an edit is carried through it when it catches up.
+    #[test]
+    fn an_editor_left_behind_catches_up_with_the_buffer() {
+        let mut buffer = buf("abc def");
+        let mut first = Editor::new(&buffer);
+        let mut second = Editor::new(&buffer);
+        second.put(SelectionSet::single(4));
+
+        // Through the first editor, insert at the very start.
+        first.type_text(&mut buffer.editing(), "___");
+        assert_eq!(first.selections().primary().head, 3);
+
+        // The second editor still says 4 — until it catches up.
+        assert_eq!(second.selections().primary().head, 4);
+        second.catch_up(&buffer, Bias::Before);
+        assert_eq!(second.selections().primary().head, 7);
+        assert_eq!(first.selections().primary().head, 3);
+    }
+
+    /// The history is the buffer's and holds the text alone. An editor
+    /// that undoes a step another one made has no cursors of its own to go
+    /// back to, and is brought through the change like any other; the one
+    /// that made it gets its own back when it redoes.
+    #[test]
+    fn undoing_another_editors_step_does_not_take_its_cursors() {
+        let mut buffer = buf("abc def");
+        let mut first = Editor::new(&buffer);
+        let mut second = Editor::new(&buffer);
+        second.put(SelectionSet::single(4));
+
+        first.type_text(&mut buffer.editing(), "___");
+        second.catch_up(&buffer, Bias::Before);
+
+        second.undo(&mut buffer.editing());
+        assert_eq!(buffer.text().to_string(), "abc def");
+        assert_eq!(second.selections().primary().head, 4);
+
+        first.redo(&mut buffer.editing());
+        assert_eq!(buffer.text().to_string(), "___abc def");
+        assert_eq!(first.selections().primary().head, 3);
     }
 }

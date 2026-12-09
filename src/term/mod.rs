@@ -1,14 +1,14 @@
 //! The terminal and the process around the editor: reading events, drawing
 //! frames, owning raw mode. The only layer that talks to crossterm.
 
-pub mod app;
-pub mod grid;
+pub mod event_loop;
 #[cfg(debug_assertions)]
 pub mod growth;
 pub mod input;
 pub mod launch;
 #[cfg(debug_assertions)]
 pub mod meter;
+pub mod paint;
 pub mod render;
 #[cfg(debug_assertions)]
 pub mod sandbox;

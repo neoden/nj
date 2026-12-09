@@ -210,7 +210,7 @@ Memory, what is counted:
 - Handling a line and composing the frame after it, as the editor's loop
   does after every event. A `---` adds nothing to the count.
 - The editor's background jobs, whenever they allocate. Where a line
-  starts one, a picker filling its list say, put `wait` before the
+  starts one, the parse of the syntax tree say, put `wait` before the
   `?` line: without it the count is whatever the job had got to.
 
 What is not: the run's own work, reading the scenario and printing a
@@ -314,11 +314,13 @@ touched.
 The clipboard is a fake. It holds only what the scenario copies or what a
 `%clipboard` line puts there, and nothing from the real desktop.
 
-A picker streams its candidates from a worker, so a `---` right after one
-opens may catch the list half filled. That is what `wait` is for: put it
-before the snapshot unless the half-filled frame is the point. The
-headless run does not wait on its own, and a missing `wait` shows up when
-the scenario is replayed by hand.
+Two things happen in the background: the syntax tree is parsed after an
+edit, and a file is watched for a change from outside. A `---` right
+after either may catch the frame before the colours or before the
+question about the file. That is what `wait` is for: put it before the
+snapshot unless the frame before is the point. A list is whole from the
+moment it opens and needs none. The headless run does not wait on its
+own, and a missing `wait` shows up when the scenario is replayed by hand.
 
 ## Replaying by hand
 

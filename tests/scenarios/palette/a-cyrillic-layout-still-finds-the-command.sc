@@ -8,7 +8,6 @@ size 40 16
 paste "one\ntwo\nthree"
 key Ctrl+Home
 key Ctrl+Shift+з
-wait
 
 --- the palette opens as if Ctrl+Shift+P had been pressed
  0|1 one

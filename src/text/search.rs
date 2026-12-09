@@ -183,25 +183,22 @@ impl Session {
         SelectionSet::from_selections(selections, primary)
     }
 
-    /// The hit at `at` and the ones after it, round the end of the text,
-    /// `count` in all, with the one at `at` primary: what a walk that began
-    /// somewhere in the middle has not come to yet.
-    pub fn rest(&self, at: usize, count: usize) -> SelectionSet {
+    /// Every hit, in the order a walk forward from `from` comes to them:
+    /// the first at or after `from`, the ones after it, then round the end
+    /// of the text to those before.
+    pub fn walk(&self, from: usize) -> Vec<Range<usize>> {
         let first = self
             .hits
             .iter()
-            .position(|hit| hit.start == at)
+            .position(|hit| hit.start >= from)
             .unwrap_or(0);
-        let selections = self
-            .hits
+        self.hits
             .iter()
             .cycle()
             .skip(first)
-            .take(count.min(self.hits.len()))
+            .take(self.hits.len())
             .cloned()
-            .map(Query::selection)
-            .collect();
-        SelectionSet::from_selections(selections, 0)
+            .collect()
     }
 
     /// `3/17` when a hit starts at `at`, which makes it the current one, and

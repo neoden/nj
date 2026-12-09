@@ -1,15 +1,8 @@
-//! How the terminal is divided between the text, a panel and the status bar.
-//! A view is handed its area from here rather than working one out itself,
-//! which is what lets a second view exist.
+//! How the screen is divided between the text, a panel and the status bar.
+//! Each of them is handed its area from here rather than working one out
+//! itself.
 
-/// A rectangle of the terminal, in cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Area {
-    pub x: usize,
-    pub y: usize,
-    pub width: usize,
-    pub height: usize,
-}
+use crate::canvas::Area;
 
 const STATUS_ROWS: usize = 1;
 /// Rows of text the panel may never take.
@@ -48,14 +41,35 @@ impl UiLayout {
     }
 
     /// The row right under the text, where a panel's top rule goes.
-    pub fn panel_top(&self) -> usize {
+    fn panel_top(&self) -> usize {
         self.text.y + self.text.height
+    }
+
+    /// The rows the panel got, rules included; of no height when it got
+    /// none.
+    pub fn panel(&self) -> Area {
+        Area {
+            x: self.text.x,
+            y: self.panel_top(),
+            width: self.text.width,
+            height: self.panel_height,
+        }
     }
 
     /// The status bar is nailed to the last row so that it never moves when a
     /// panel opens or changes height.
-    pub fn status_row(&self) -> usize {
+    fn status_row(&self) -> usize {
         self.panel_top() + self.panel_height
+    }
+
+    /// The row of the status bar, as an area.
+    pub fn status(&self) -> Area {
+        Area {
+            x: self.text.x,
+            y: self.status_row(),
+            width: self.text.width,
+            height: STATUS_ROWS,
+        }
     }
 }
 

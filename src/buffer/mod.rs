@@ -16,9 +16,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 
 use crate::text::anchor::{self, Anchor, Splice, Version};
-use crate::text::movement::{Class, Direction};
-use crate::text::selection::{Selection, SelectionSet};
-use crate::text::transaction::{Transaction, displace_boundary};
+use crate::text::transaction::{self, Change};
 use crate::text::{Text, TextBuilder, diff};
 use language::{Indent, Language};
 use syntax::Syntax;
@@ -118,30 +116,37 @@ pub struct Buffer {
     /// Bounded, so the oldest step falls off the front.
     undo_stack: VecDeque<Group>,
     redo_stack: Vec<Group>,
-    last_edit: Option<(EditKind, SelectionSet)>,
-    next_revision: Revision,
+    /// Whether the newest step may still be continued by the next edit.
+    /// A save, an undo, a redo and a reload each close it.
+    open: bool,
+    next_revision: u64,
     /// The revision the file on disk holds, or `None` when that is the document
     /// as it was opened.
     saved: Option<Revision>,
-    /// Goes up by one per applied transaction, undo and redo included: they
-    /// are edits like any other, not a rewind.
+    /// Goes up by one per edit applied, undo and redo included: they are
+    /// edits like any other, not a rewind.
     version: Version,
-    /// What each transaction did, oldest first; the front entry took the text
+    /// What each edit did, oldest first; the front entry took the text
     /// from `version - journal.len()` to the version after it. Geometry only,
     /// so it is not the undo stack and cannot be.
     journal: VecDeque<Vec<Splice>>,
 }
 
-/// Names an undo group, so that saving can remember which edit reached the
-/// disk and undoing back to it can be recognized.
-type Revision = u64;
+/// Names a step of the history: what one undo takes back. Saving remembers
+/// which one reached the disk, and an editor keeps under it where its
+/// cursors stood before the step and after. Undone and redone, a step
+/// keeps its name. Later steps have greater names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Revision(u64);
 
 /// One undo step: everything that will be undone together, in the order
-/// it was done. Running the group means running it backwards.
+/// it was done. Running the group means running it backwards. Only the
+/// text is here: no cursor is part of the history, whoever made the step.
 #[derive(Debug)]
 struct Group {
     revision: Revision,
-    transactions: Vec<Transaction>,
+    /// Each edit of the step, as the changes that undo it.
+    edits: Vec<Vec<Change>>,
     /// Set by a reload, which changes the conventions along with the text:
     /// the ones the buffer had before the step. Running the step puts them
     /// back and keeps the ones they replace, so undo and redo swap them as
@@ -157,15 +162,6 @@ struct Conventions {
     indent: Indent,
 }
 
-/// What an edit was, for deciding whether the next one continues it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EditKind {
-    Insert(Class),
-    Delete(Direction),
-    /// Never joins anything: pastes, line breaks, word deletions.
-    Other,
-}
-
 impl Default for Buffer {
     fn default() -> Self {
         Self {
@@ -177,7 +173,7 @@ impl Default for Buffer {
             syntax: None,
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
-            last_edit: None,
+            open: false,
             next_revision: 0,
             saved: None,
             version: 0,
@@ -186,7 +182,45 @@ impl Default for Buffer {
     }
 }
 
+/// What an editor edits a buffer through. Everything about the buffer can
+/// be read from it, and the text changes in three ways: by an edit, by undo
+/// and by redo. Saving, reloading and setting the language take the buffer
+/// itself, which only its owner has.
+pub struct Editing<'a>(&'a mut Buffer);
+
+impl std::ops::Deref for Editing<'_> {
+    type Target = Buffer;
+
+    fn deref(&self) -> &Buffer {
+        self.0
+    }
+}
+
+impl Editing<'_> {
+    /// Changes the text and returns the step of the history the edit is
+    /// part of. `continues` names the step the edit would go on with, as
+    /// typing goes on with the letters before it: it does when that step
+    /// is the newest and still open, and is a step of its own otherwise.
+    pub fn apply(&mut self, changes: &[Change], continues: Option<Revision>) -> Revision {
+        self.0.apply(changes, continues)
+    }
+
+    /// The step taken back; `None` when there is none to undo.
+    pub fn undo(&mut self) -> Option<Revision> {
+        self.0.undo()
+    }
+
+    /// The step done again; `None` when there is none to redo.
+    pub fn redo(&mut self) -> Option<Revision> {
+        self.0.redo()
+    }
+}
+
 impl Buffer {
+    pub fn editing(&mut self) -> Editing<'_> {
+        Editing(self)
+    }
+
     pub fn from_text(text: Text) -> Self {
         Self {
             text,
@@ -222,18 +256,56 @@ impl Buffer {
 
     /// The one place the text changes: whatever is applied is journaled, and
     /// the version moves on.
-    fn splice(&mut self, transaction: Transaction) -> Transaction {
-        let splices = transaction.splices();
-        let inverse = transaction.apply(&mut self.text);
+    fn splice(&mut self, changes: &[Change]) -> Vec<Change> {
+        let splices = transaction::splices(changes).collect();
+        let undo = transaction::apply(changes, &mut self.text);
         if let Some(syntax) = &mut self.syntax {
-            syntax.edit(&self.text, inverse.changes());
+            syntax.edit(&self.text, &undo);
         }
         self.journal.push_back(splices);
         if self.journal.len() > JOURNAL_LIMIT {
             self.journal.pop_front();
         }
         self.version += 1;
-        inverse
+        undo
+    }
+
+    /// A step of the history that starts a group of its own, from the
+    /// changes that undo it.
+    fn begin_group(&mut self, undo: Vec<Change>, conventions: Option<Conventions>) -> Revision {
+        self.next_revision += 1;
+        let revision = Revision(self.next_revision);
+        self.undo_stack.push_back(Group {
+            revision,
+            edits: vec![undo],
+            conventions,
+        });
+        if self.undo_stack.len() > UNDO_LIMIT {
+            self.undo_stack.pop_front();
+        }
+        revision
+    }
+
+    /// The newest step of the history that is done, not undone.
+    pub fn revision(&self) -> Option<Revision> {
+        self.undo_stack.back().map(|group| group.revision)
+    }
+
+    /// Whether the step can still be undone or redone. One that cannot is
+    /// gone for good: it fell off the far end of the history, or was
+    /// undone and then left behind by a new edit.
+    pub fn in_history(&self, revision: Revision) -> bool {
+        // Both are in the order the steps were made: the undone ones newest
+        // first, since the newest is undone first.
+        self.undo_stack
+            .binary_search_by_key(&revision, |group| group.revision)
+            .is_ok()
+            || self
+                .redo_stack
+                .binary_search_by_key(&std::cmp::Reverse(revision), |group| {
+                    std::cmp::Reverse(group.revision)
+                })
+                .is_ok()
     }
 
     /// The file at `path`, as it is on disk: a path with no file behind it
@@ -384,86 +456,67 @@ impl Buffer {
     /// Undoing back to the edit that was saved clears it again, which is why
     /// this is a comparison rather than a flag.
     pub fn is_modified(&self) -> bool {
-        self.undo_stack.back().map(|group| group.revision) != self.saved
+        self.revision() != self.saved
     }
 
-    /// Returns where the cursors end up.
-    pub fn apply(&mut self, transaction: Transaction, kind: EditKind) -> SelectionSet {
-        let selections = transaction.selections_after().clone();
-        let joins = self.joins_previous(&transaction, kind);
-        let inverse = self.splice(transaction);
+    /// From outside this is reached through `Editing`, as are `undo` and
+    /// `redo`. Whether an edit is of a kind that continues the one before
+    /// it is for whoever makes it to say; whether the step it names can
+    /// still be continued is decided here.
+    fn apply(&mut self, changes: &[Change], continues: Option<Revision>) -> Revision {
+        let joins = self.open && continues.is_some() && continues == self.revision();
+        let undo = self.splice(changes);
 
-        match self.undo_stack.back_mut().filter(|_| joins) {
-            Some(group) => group.transactions.push(inverse),
-            None => {
-                self.next_revision += 1;
-                self.undo_stack.push_back(Group {
-                    revision: self.next_revision,
-                    transactions: vec![inverse],
-                    conventions: None,
-                });
-                if self.undo_stack.len() > UNDO_LIMIT {
-                    self.undo_stack.pop_front();
-                }
+        let revision = match self.undo_stack.back_mut().filter(|_| joins) {
+            Some(group) => {
+                group.edits.push(undo);
+                group.revision
             }
-        }
+            None => self.begin_group(undo, None),
+        };
 
         self.redo_stack.clear();
-        self.last_edit = Some((kind, selections.clone()));
-        selections
+        self.open = true;
+        revision
     }
 
-    /// Typing continues a group only while nothing moved the cursors and the
-    /// edit is still of the same nature — the word boundary ends it.
-    fn joins_previous(&self, transaction: &Transaction, kind: EditKind) -> bool {
-        let Some((last_kind, last_selections)) = &self.last_edit else {
-            return false;
-        };
-        kind != EditKind::Other
-            && *last_kind == kind
-            && last_selections == transaction.selections_before()
-    }
-
-    pub fn undo(&mut self) -> Option<SelectionSet> {
+    fn undo(&mut self) -> Option<Revision> {
         let group = self.undo_stack.pop_back()?;
-        let (inverse, selections) = self.apply_group(group);
+        let inverse = self.apply_group(group);
+        let revision = inverse.revision;
         self.redo_stack.push(inverse);
-        self.last_edit = None;
-        Some(selections)
+        self.open = false;
+        Some(revision)
     }
 
-    pub fn redo(&mut self) -> Option<SelectionSet> {
+    fn redo(&mut self) -> Option<Revision> {
         let group = self.redo_stack.pop()?;
-        let (inverse, selections) = self.apply_group(group);
+        let inverse = self.apply_group(group);
+        let revision = inverse.revision;
         self.undo_stack.push_back(inverse);
-        self.last_edit = None;
-        Some(selections)
+        self.open = false;
+        Some(revision)
     }
 
-    /// Runs the group backwards, newest transaction first, and hands back
-    /// the group that reverses it: the inverses in the order they were
+    /// Runs the group backwards, newest edit first, and hands back the
+    /// group that reverses it: the inverses in the order they were
     /// applied, which running backwards again puts right. It carries the
     /// same revision, so that undoing and redoing across a save is
     /// recognized as arriving where it started.
-    fn apply_group(&mut self, group: Group) -> (Group, SelectionSet) {
-        let mut selections = SelectionSet::single(0);
-        let mut transactions = Vec::with_capacity(group.transactions.len());
-
-        for transaction in group.transactions.into_iter().rev() {
-            selections = transaction.selections_after().clone();
-            transactions.push(self.splice(transaction));
-        }
-
+    fn apply_group(&mut self, group: Group) -> Group {
+        let edits = group
+            .edits
+            .into_iter()
+            .rev()
+            .map(|changes| self.splice(&changes))
+            .collect();
         let conventions = group.conventions.map(|theirs| self.adopt(theirs));
 
-        (
-            Group {
-                revision: group.revision,
-                transactions,
-                conventions,
-            },
-            selections,
-        )
+        Group {
+            revision: group.revision,
+            edits,
+            conventions,
+        }
     }
 
     /// Takes these conventions and hands back the ones they replace.
@@ -512,11 +565,10 @@ impl Buffer {
 
     /// Takes in what the file holds now, as an edit like any other: undo
     /// brings back the text that was here, unsaved changes included, and
-    /// with it the line endings, the BOM and the indentation it had. The
-    /// cursors are the caller's, so they come in and go back out, moved by
-    /// whatever changed before them; one inside a part that was replaced
-    /// goes to its start.
-    pub fn reload(&mut self, selections: &SelectionSet) -> Result<SelectionSet> {
+    /// with it the line endings, the BOM and the indentation it had.
+    /// Whoever holds positions in the text brings them through the change
+    /// by the journal.
+    pub fn reload(&mut self) -> Result<()> {
         let Backing::File { path, on_disk } = &mut self.backing else {
             return Err(anyhow::anyhow!("buffer has no file"));
         };
@@ -533,31 +585,25 @@ impl Buffer {
         });
 
         let changes = diff::changes(&self.text, &text);
-        let moved = selections.mapped(|selection| Selection {
-            anchor: displace_boundary(selection.anchor, &changes),
-            head: displace_boundary(selection.head, &changes),
-            goal_column: None,
-        });
         // A file touched but not changed leaves no step to undo.
         if !changes.is_empty() {
-            let transaction = Transaction::over_lines(selections, changes, moved.clone());
-            self.apply(transaction, EditKind::Other);
-            // `Other` joins nothing, so the last step is this reload alone.
-            // It keeps the conventions the reload replaced, for undo.
-            if let Some(step) = self.undo_stack.back_mut() {
-                step.conventions = Some(replaced);
-            }
+            // A step of its own, which no typing joins. It keeps the
+            // conventions the reload replaced, for undo.
+            let undo = self.splice(&changes);
+            self.begin_group(undo, Some(replaced));
+            self.redo_stack.clear();
+            self.open = false;
         }
         self.mark_saved();
-        Ok(moved)
+        Ok(())
     }
 
     /// What is in the buffer now is what the backing holds.
     fn mark_saved(&mut self) {
-        self.saved = self.undo_stack.back().map(|group| group.revision);
+        self.saved = self.revision();
         // Typing after a save starts a group of its own, or it would go on
         // extending the revision that just reached the disk.
-        self.last_edit = None;
+        self.open = false;
     }
 
     /// Writes the text to `path` and makes that the file behind the buffer —
@@ -755,7 +801,6 @@ fn stage(staging: &Path, original: &Path, contents: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::text::anchor::Bias;
-    use crate::text::transaction::CursorAfter;
 
     #[test]
     fn detects_line_endings() {
@@ -848,14 +893,14 @@ mod tests {
         std::env::temp_dir().join(format!("nj-{}-{name}", std::process::id()))
     }
 
-    /// An edit the way the editor makes them: as a transaction, so that the
-    /// history and the journal see it.
+    /// An edit the way an editor makes them, so that the history and the
+    /// journal see it.
     fn insert(buffer: &mut Buffer, at: usize, text: &str) {
-        let transaction =
-            Transaction::edit(&SelectionSet::single(at), CursorAfter::EndOfChange, |_| {
-                (at..at, text.to_owned())
-            });
-        buffer.apply(transaction, EditKind::Other);
+        let change = Change {
+            range: at..at,
+            text: text.to_owned(),
+        };
+        buffer.apply(&[change], None);
     }
 
     #[test]
@@ -944,7 +989,7 @@ mod tests {
         assert_eq!(buffer.indent(), Indent::Tabs);
 
         fs::write(&path, "if a:\n  b\n  c\n").unwrap();
-        buffer.reload(&SelectionSet::single(0)).unwrap();
+        buffer.reload().unwrap();
         assert_eq!(buffer.indent(), Indent::Spaces(2));
         assert_eq!(buffer.framing, Framing::default());
 
@@ -970,9 +1015,10 @@ mod tests {
         fs::write(&path, "same\n").unwrap();
 
         let mut buffer = Buffer::open(&path).unwrap();
-        let moved = buffer.reload(&SelectionSet::single(2)).unwrap();
+        let version = buffer.version();
+        buffer.reload().unwrap();
 
-        assert_eq!(moved.primary().head, 2);
+        assert_eq!(buffer.version(), version);
         assert!(!buffer.is_modified());
         assert!(buffer.undo().is_none());
 
@@ -985,6 +1031,54 @@ mod tests {
             offset,
             bias,
         }
+    }
+
+    fn typed(buffer: &mut Buffer, text: &str, continues: Option<Revision>) -> Revision {
+        let at = buffer.text().len();
+        let change = Change {
+            range: at..at,
+            text: text.to_owned(),
+        };
+        buffer.apply(&[change], continues)
+    }
+
+    /// An edit goes on with the step it names while that step is the
+    /// newest and nothing has closed it. One undo then takes both back.
+    #[test]
+    fn an_edit_continues_the_step_it_names_while_that_step_is_open() {
+        let mut buffer = Buffer::parse("");
+        let first = typed(&mut buffer, "a", None);
+        assert_eq!(typed(&mut buffer, "b", Some(first)), first);
+        // Naming no step, or one that is not the newest, starts another.
+        let second = typed(&mut buffer, "c", None);
+        assert_ne!(second, first);
+        assert_ne!(typed(&mut buffer, "d", Some(first)), first);
+
+        // Undone and redone, a step keeps its name and is closed.
+        let mut buffer = Buffer::parse("");
+        let first = typed(&mut buffer, "a", None);
+        assert_eq!(typed(&mut buffer, "b", Some(first)), first);
+        assert_eq!(buffer.undo(), Some(first));
+        assert_eq!(buffer.text().to_string(), "");
+        assert_eq!(buffer.redo(), Some(first));
+        assert_eq!(buffer.text().to_string(), "ab");
+        assert_ne!(typed(&mut buffer, "c", Some(first)), first);
+    }
+
+    #[test]
+    fn a_step_undone_and_left_behind_by_an_edit_is_out_of_the_history() {
+        let mut buffer = Buffer::parse("");
+        let first = typed(&mut buffer, "a", None);
+        let second = typed(&mut buffer, "b", None);
+        buffer.undo();
+        // Undone, it can still be redone.
+        assert!(buffer.in_history(first));
+        assert!(buffer.in_history(second));
+
+        let third = typed(&mut buffer, "c", None);
+        assert!(buffer.in_history(first));
+        assert!(!buffer.in_history(second));
+        assert!(buffer.in_history(third));
     }
 
     #[test]

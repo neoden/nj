@@ -1,5 +1,5 @@
-//! The loop and the dispatch around the editor: what the process does with
-//! events, as opposed to what the editor does with commands.
+//! The loop and the dispatch around the application: what the process does
+//! with events, as opposed to what the editor does with commands.
 
 use std::io::Write;
 use std::thread;
@@ -12,8 +12,8 @@ use signal_hook::iterator::Signals;
 use super::input;
 use super::render::Renderer;
 use super::socket::Server;
-use crate::editor::Editor;
-use crate::editor::job::Message;
+use crate::app::App;
+use crate::app::job::Message;
 
 /// The signals that ask the process to end, caught from here on: a signal
 /// arriving before `run` forwards them is kept, not acted on by default.
@@ -29,11 +29,11 @@ pub fn terminal_size() -> Result<(usize, usize)> {
     Ok((width as usize, height as usize))
 }
 
-/// One queue, one thread that owns the editor. The terminal is read
+/// One queue, one thread that owns the application. The terminal is read
 /// on a thread of its own, because `event::read` blocks and the queue is
 /// what the loop has to wait on.
 pub fn run(
-    editor: &mut Editor,
+    app: &mut App,
     out: &mut impl Write,
     server: &mut Server,
     mut signals: Signals,
@@ -42,7 +42,7 @@ pub fn run(
 
     // Started only now: the terminal has been set up, and its answer to the
     // keyboard-protocol query has been read by whoever asked.
-    let queue = editor.sender();
+    let queue = app.sender();
     thread::spawn(move || {
         while let Ok(event) = event::read() {
             if let Some(input) = input::translate(event)
@@ -55,7 +55,7 @@ pub fn run(
 
     // A signal asking the process to end is one more sender on the same
     // queue: the loop wakes for it as for a key.
-    let queue = editor.sender();
+    let queue = app.sender();
     thread::spawn(move || {
         for _ in signals.forever() {
             if queue.send(Message::Terminate).is_err() {
@@ -67,13 +67,13 @@ pub fn run(
     loop {
         let terminal = terminal_size()?;
         let size = server.frame_size(terminal);
-        editor.resize(size.0, size.1);
-        renderer.draw(out, editor, size)?;
+        app.resize(size.0, size.1);
+        renderer.draw(out, app, size)?;
 
         // Whatever has arrived by the time the loop wakes is handled before
         // the next frame, input first: a keystroke never queues behind the
         // reports that happened to come with it.
-        let Some(first) = editor.wait() else {
+        let Some(first) = app.wait() else {
             return Ok(());
         };
         let mut inputs = Vec::new();
@@ -87,27 +87,27 @@ pub fn run(
             Message::Terminate => terminate = true,
         };
         sort(first);
-        while let Some(message) = editor.pending() {
+        while let Some(message) = app.pending() {
             sort(message);
         }
 
         // Before anything that came with it: the process is ending, and a
         // keystroke in the same burst would act on an editor about to go.
         if terminate {
-            editor.terminate();
+            app.terminate();
             return Ok(());
         }
 
         for input in inputs {
-            if let Some(command) = input.into_command(editor) {
-                editor.execute(command);
+            if let Some(command) = input.into_command(app) {
+                app.execute(command);
             }
-            if editor.exit().is_some() {
+            if app.exit().is_some() {
                 return Ok(());
             }
         }
         for report in reports {
-            editor.receive(report);
+            app.receive(report);
         }
         // A line from the socket is input too, and is answered once it has
         // been carried out, so that a client sending a key and asking for
@@ -117,9 +117,9 @@ pub fn run(
         // the queue, so handled first it is seen and left for later it
         // would be waited for forever.
         for remote in remotes {
-            let answer = server.answer(editor, &remote.line, terminal);
+            let answer = server.answer(app, &remote.line, terminal);
             let _ = remote.reply.send(answer);
-            if editor.exit().is_some() {
+            if app.exit().is_some() {
                 return Ok(());
             }
         }
@@ -128,21 +128,21 @@ pub fn run(
 
 /// What the loop does with one event, for a test that drives the editor with
 /// events and never opens a terminal.
-pub fn handle(event: Event, editor: &mut Editor) {
-    let command = input::translate(event).and_then(|input| input.into_command(editor));
+pub fn handle(event: Event, app: &mut App) {
+    let command = input::translate(event).and_then(|input| input.into_command(app));
     if let Some(command) = command {
-        editor.execute(command);
+        app.execute(command);
     }
 }
 
 /// The events of one line of a scenario, handled one at a time, so that an
 /// exit in the middle of a `type` is seen: the events after it would go to
 /// an editor that has left, and are refused instead.
-pub fn handle_all(events: Vec<Event>, editor: &mut Editor) -> Result<()> {
+pub fn handle_all(events: Vec<Event>, app: &mut App) -> Result<()> {
     let mut events = events.into_iter();
     for event in events.by_ref() {
-        handle(event, editor);
-        if editor.exit().is_some() {
+        handle(event, app);
+        if app.exit().is_some() {
             break;
         }
     }

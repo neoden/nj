@@ -10,8 +10,10 @@ pub struct Change {
     pub text: String,
 }
 
-/// One atomic edit: every cursor's change, plus where the cursors stood before
-/// and after it. Typing, pasting and multi-cursor edits are all this.
+/// One atomic edit, worked out and not yet made: every cursor's change, plus
+/// where the cursors stand before it and where they will after. Typing,
+/// pasting and multi-cursor edits are all this. The changes go to the text;
+/// the cursors stay with whoever holds them.
 #[derive(Debug, Clone)]
 pub struct Transaction {
     changes: Vec<Change>,
@@ -102,52 +104,38 @@ impl Transaction {
             .iter()
             .all(|change| change.range.is_empty() && change.text.is_empty())
     }
+}
 
-    /// The geometry of the edit, which is what the buffer's journal keeps.
-    pub fn splices(&self) -> Vec<Splice> {
-        self.changes
-            .iter()
-            .map(|change| Splice {
-                range: change.range.clone(),
-                len: change.text.len(),
-            })
-            .collect()
+/// Applies changes to the text and returns the changes that undo them. The
+/// changes are sorted and disjoint, each in the coordinates of the text
+/// before any of them. This is all of an edit that the text sees: whose
+/// cursors made it, if any did, is the transaction's.
+pub fn apply(changes: &[Change], text: &mut Text) -> Vec<Change> {
+    debug_assert!(disjoint(changes), "changes overlap: {changes:?}");
+    // Back to front, so that offsets ahead of each change stay valid.
+    let mut removed = Vec::with_capacity(changes.len());
+    for change in changes.iter().rev() {
+        removed.push(text.substring(change.range.clone()));
+        text.remove(change.range.clone());
+        text.insert(change.range.start, &change.text);
     }
+    removed.reverse();
 
-    /// Applies the edit and returns the transaction that undoes it.
-    pub fn apply(self, text: &mut Text) -> Self {
-        // Back to front, so that offsets ahead of each change stay valid.
-        let mut removed = Vec::with_capacity(self.changes.len());
-        for change in self.changes.iter().rev() {
-            removed.push(text.substring(change.range.clone()));
-            text.remove(change.range.clone());
-            text.insert(change.range.start, &change.text);
-        }
-        removed.reverse();
-
-        // The inverse addresses the new text, where every change is displaced
-        // by what the changes before it inserted or removed.
-        let mut delta = 0isize;
-        let changes = self
-            .changes
-            .iter()
-            .zip(removed)
-            .map(|(change, removed)| {
-                let start = change.range.start.saturating_add_signed(delta);
-                delta += change.text.len() as isize - change.range.len() as isize;
-                Change {
-                    range: start..start + change.text.len(),
-                    text: removed,
-                }
-            })
-            .collect();
-
-        Self {
-            changes,
-            before: self.after,
-            after: self.before,
-        }
-    }
+    // The inverse addresses the new text, where every change is displaced
+    // by what the changes before it inserted or removed.
+    let mut delta = 0isize;
+    changes
+        .iter()
+        .zip(removed)
+        .map(|(change, removed)| {
+            let start = change.range.start.saturating_add_signed(delta);
+            delta += change.text.len() as isize - change.range.len() as isize;
+            Change {
+                range: start..start + change.text.len(),
+                text: removed,
+            }
+        })
+        .collect()
 }
 
 /// What `apply` relies on: each change starts where the one before it ended
@@ -174,7 +162,9 @@ pub fn displace_boundary(position: usize, changes: &[Change]) -> usize {
     anchor::displace(position, splices(changes), Bias::Before)
 }
 
-fn splices(changes: &[Change]) -> impl Iterator<Item = Splice> + '_ {
+/// The geometry of changes, which is what the buffer's journal keeps and
+/// what positions are carried through.
+pub fn splices(changes: &[Change]) -> impl Iterator<Item = Splice> + '_ {
     changes.iter().map(|change| Splice {
         range: change.range.clone(),
         len: change.text.len(),
@@ -196,11 +186,10 @@ mod tests {
         let mut text = Text::from_str("ac");
         let transaction = insert(&SelectionSet::single(1), "b");
 
-        let selections = transaction.selections_after().clone();
-        transaction.apply(&mut text);
+        apply(transaction.changes(), &mut text);
 
         assert_eq!(text.to_string(), "abc");
-        assert_eq!(selections.primary().head, 2);
+        assert_eq!(transaction.selections_after().primary().head, 2);
     }
 
     #[test]
@@ -211,10 +200,10 @@ mod tests {
         selections.push(Selection::cursor(4));
 
         let transaction = insert(&selections, "xy");
-        let after = transaction.selections_after().clone();
-        transaction.apply(&mut text);
+        apply(transaction.changes(), &mut text);
 
         assert_eq!(text.to_string(), "xya xya xya");
+        let after = transaction.selections_after();
         let heads: Vec<_> = after.iter().map(|selection| selection.head).collect();
         assert_eq!(heads, [2, 6, 10]);
     }
@@ -232,32 +221,28 @@ mod tests {
         );
 
         let transaction = insert(&selections, "bye");
-        let after = transaction.selections_after().clone();
-        transaction.apply(&mut text);
+        apply(transaction.changes(), &mut text);
 
         assert_eq!(text.to_string(), "bye world");
-        assert_eq!(after.primary().head, 3);
+        assert_eq!(transaction.selections_after().primary().head, 3);
     }
 
+    /// Applying changes hands back the changes that undo them, and those
+    /// hand back the ones that do them again.
     #[test]
-    fn undoing_restores_the_text_and_the_cursors() {
+    fn what_applying_returns_undoes_it() {
         let mut text = Text::from_str("a a");
         let mut selections = SelectionSet::single(1);
         selections.push(Selection::cursor(3));
 
         let transaction = insert(&selections, "!!");
-        let undo = transaction.apply(&mut text);
+        let undo = apply(transaction.changes(), &mut text);
         assert_eq!(text.to_string(), "a!! a!!");
 
-        let restored = undo.selections_after().clone();
-        let redo = undo.apply(&mut text);
+        let redo = apply(&undo, &mut text);
         assert_eq!(text.to_string(), "a a");
-        assert_eq!(
-            restored.iter().copied().collect::<Vec<_>>(),
-            selections.iter().copied().collect::<Vec<_>>()
-        );
 
-        redo.apply(&mut text);
+        apply(&redo, &mut text);
         assert_eq!(text.to_string(), "a!! a!!");
     }
 
@@ -269,10 +254,10 @@ mod tests {
                 (1..3, String::new())
             });
 
-        let undo = transaction.apply(&mut text);
+        let undo = apply(transaction.changes(), &mut text);
         assert_eq!(text.to_string(), "ad");
 
-        undo.apply(&mut text);
+        apply(&undo, &mut text);
         assert_eq!(text.to_string(), "abcd");
     }
 }

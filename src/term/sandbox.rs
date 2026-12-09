@@ -21,13 +21,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 
-use super::grid::Grid;
 use super::launch::{self, Args, Outcome};
 use super::scenario::{self, Expect, Growth, Instruction, Line, Measure};
 use super::screen::{Frames, Layer, Screen};
-use super::{app, growth, meter, render};
+use super::{event_loop, growth, meter};
+use crate::app::App;
 use crate::buffer::syntax;
-use crate::editor::Editor;
+use crate::canvas::grid::Grid;
 use crate::editor::clipboard::Desktop;
 
 /// The frame a scenario gets until it says `size`.
@@ -37,12 +37,12 @@ const DEFAULT_SIZE: (usize, usize) = (40, 10);
 /// `--socket` says otherwise: under the project's `target`.
 pub const SOCKET: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/sandbox.sock");
 
-/// The screen at `size`, as the loop would draw it (`app::run`): divided
+/// The screen at `size`, as the loop would draw it (`event_loop::run`): divided
 /// afresh first, since a panel may have opened or closed.
-pub fn grid(editor: &mut Editor, size: (usize, usize)) -> Grid {
-    editor.resize(size.0, size.1);
+pub fn grid(app: &mut App, size: (usize, usize)) -> Grid {
+    app.resize(size.0, size.1);
     let mut grid = Grid::new(size.0, size.1);
-    render::compose(&mut grid, editor);
+    app.draw(&mut grid);
     grid
 }
 
@@ -88,7 +88,7 @@ pub fn check(expect: &Expect, ended: Option<&Outcome>, clipboard: Option<String>
 
 /// The conditions of the run and the editor under them, once started.
 struct Sandbox {
-    editor: Option<Editor>,
+    app: Option<App>,
     pasteboard: Pasteboard,
     size: (usize, usize),
     frames: Frames,
@@ -124,7 +124,7 @@ impl Sandbox {
 
     fn new() -> Self {
         Self {
-            editor: None,
+            app: None,
             counts: HashMap::new(),
             pasteboard: Pasteboard::default(),
             size: DEFAULT_SIZE,
@@ -132,11 +132,10 @@ impl Sandbox {
         }
     }
 
-    /// The editor, which the run has started before it sends anything.
-    fn editor(&mut self) -> &mut Editor {
-        self.editor
-            .as_mut()
-            .expect("the run starts the editor first")
+    /// The application, which the run has started before it sends
+    /// anything.
+    fn app(&mut self) -> &mut App {
+        self.app.as_mut().expect("the run starts the editor first")
     }
 
     /// Starts the editor as `args` would from the shell:`stdin`
@@ -151,7 +150,7 @@ impl Sandbox {
         let start = launch::start(&args, stdin.map(Cursor::new))?;
         self.size = DEFAULT_SIZE;
         self.frames = Frames::default();
-        self.editor = Some(start.editor(self.size).with_desktop(self.pasteboard.clone()));
+        self.app = Some(start.app(self.size).with_desktop(self.pasteboard.clone()));
         Ok(())
     }
 
@@ -160,26 +159,27 @@ impl Sandbox {
     ///
     /// The only way from the run to a running editor, and so the one place
     /// where its work is metered. The frame is composed after the line as
-    /// the loop composes it after every event (`app::run`) and dropped:
+    /// the loop composes it after every event (`event_loop::run`) and
+    /// dropped:
     /// what a line costs is handling it and drawing what came of it,
     /// whether or not the scenario looks at the screen next.
     fn send(&mut self, instruction: Instruction) -> Result<Option<Outcome>> {
         meter::editor(|| {
             match instruction {
                 Instruction::Input(events) => {
-                    let editor = self.editor();
-                    app::handle_all(events, editor)?;
-                    if editor.exit().is_some() {
-                        return Ok(Some(Outcome::of(editor)?));
+                    let app = self.app();
+                    event_loop::handle_all(events, app)?;
+                    if app.exit().is_some() {
+                        return Ok(Some(Outcome::of(app)?));
                     }
                 }
-                Instruction::Wait => self.editor().finish_jobs(),
+                Instruction::Wait => self.app().finish_jobs(),
                 // The editor is told with the frame, below.
                 Instruction::Size(width, height) => self.size = (width, height),
                 other => unreachable!("not the editor's own: {other:?}"),
             }
             let size = self.size;
-            grid(self.editor(), size);
+            grid(self.app(), size);
             Ok(None)
         })
     }
@@ -187,13 +187,10 @@ impl Sandbox {
     /// The frame of `layer`: what changed on the screen since the last
     /// snapshot of that layer.
     fn frame(&mut self, layer: Layer) -> String {
-        let editor = self
-            .editor
-            .as_mut()
-            .expect("the run starts the editor first");
+        let app = self.app.as_mut().expect("the run starts the editor first");
         // The run looking at the screen, and not metered: the frame that a
         // line costs was composed when the line was sent.
-        let screen = Screen::of(&grid(editor, self.size));
+        let screen = Screen::of(&grid(app, self.size));
         self.frames.take(screen, layer)
     }
 }
@@ -446,9 +443,7 @@ fn pass(
                         Measure::Retained => (meter::held() - since.held).max(0) as u64,
                         Measure::Peak => (since.highest - since.held) as u64,
                         Measure::Time => (meter::spent() - since.spent).as_nanos() as u64,
-                        Measure::Blocked => {
-                            (meter::blocked() - since.blocked).as_nanos() as u64
-                        }
+                        Measure::Blocked => (meter::blocked() - since.blocked).as_nanos() as u64,
                     };
                     // What the other count's line read is taken off, in
                     // this pass, where the two were measured one after
@@ -836,13 +831,13 @@ mod tests {
     /// Only a growth this plain is tested here. The other tests of this
     /// binary run on their own threads meanwhile: what they allocate is
     /// counted with the editor's, and their time is the process's too. A
-    /// megabyte copied stands out of that in what is requested and in the
-    /// peak; a finer growth would not, and neither does what is retained,
-    /// which the other threads take up and down by megabytes. Those are in
-    /// the scenarios, which run alone.
+    /// megabyte copied stands out of that in what is requested, which only
+    /// adds up; a finer growth would not, and neither do the peak and what
+    /// is retained, which the other threads take up and down by megabytes.
+    /// Those are in the scenarios, which run alone.
     #[test]
     fn a_cost_that_grows_faster_than_the_line_says_fails_it() {
-        let copy = |growth: &str| {
+        let copy = |first: &str, second: &str| {
             format!(
                 concat!(
                     "%for SIZE 10K 100K 1M\n",
@@ -851,13 +846,13 @@ mod tests {
                     "%measure copy\n",
                     "key Ctrl+A\n",
                     "key Ctrl+C\n",
-                    "?requested copy {0}\n",
-                    "?peak copy {0}\n",
+                    "?requested copy {}\n",
+                    "?requested copy {}\n",
                 ),
-                growth
+                first, second
             )
         };
-        let error = run(&copy("constant")).unwrap_err();
+        let error = run(&copy("constant", "log")).unwrap_err();
         let said = error.to_string();
         assert!(
             said.starts_with(
@@ -868,11 +863,11 @@ mod tests {
         assert!(said.contains("\n  SIZE=1M  "), "{said}");
         // Every failed line is in the error.
         assert!(
-            said.contains("\nline 8: the peak of memory of copy is"),
+            said.contains("\nline 8: the memory requested of copy is linear in SIZE, not log"),
             "{said}"
         );
 
-        run(&copy("linear")).unwrap();
+        run(&copy("linear", "linear")).unwrap();
     }
 
     #[test]

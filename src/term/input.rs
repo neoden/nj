@@ -7,8 +7,8 @@ use crossterm::event::{
     MouseEventKind,
 };
 
-use crate::editor::input::{Input, Mouse, MouseKind};
-use crate::editor::key::{Key, KeyCode, Keystroke, Mods};
+use crate::app::input::{Input, Mouse, MouseKind};
+use crate::app::key::{Key, KeyCode, Keystroke, Mods};
 
 pub fn translate(event: Event) -> Option<Input> {
     Some(match event {
@@ -112,7 +112,7 @@ fn mods(modifiers: KeyModifiers) -> Mods {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::key::Key;
+    use crate::app::key::Key;
 
     fn key(code: TermKeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))

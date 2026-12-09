@@ -9,7 +9,6 @@ paste "one two"
 key Ctrl+Home
 key Ctrl+Shift+Right
 key Ctrl+Shift+P
-wait
 type "sa"
 
 --- the palette over a selected word, the query typed into it

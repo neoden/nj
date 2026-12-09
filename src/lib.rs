@@ -2,11 +2,14 @@
 //! this split the module tree would belong to the binary, and an integration
 //! test could not reach any of it.
 //!
-//! Four layers, each using only its own and those below:
+//! Five layers, each using only its own and those below:
 //! `text` — a buffer's contents and positions in it, nothing about files or
-//! screens; `buffer` — an open file with its history; `editor` — commands,
-//! views, panels, the one boundary; `term` — the terminal and the process
-//! around the editor.
+//! screens; `buffer` — an open file with its history; `editor` — the
+//! cursors in a buffer and what an edit does to the text; `app` — panels,
+//! files, keys, the one boundary; `term` — the terminal and the process
+//! around the application. Two more stand beside them, below the editor:
+//! `form` — the description of a form, which the editor writes and the
+//! application shows; `canvas` — the grid of cells a frame is drawn on.
 
 // A test comparing hits to `[0..1]` means exactly that array.
 #![cfg_attr(test, allow(clippy::single_range_in_vec_init))]
@@ -17,7 +20,10 @@
 #[global_allocator]
 static ALLOCATOR: term::meter::Counting = term::meter::Counting;
 
+pub mod app;
 pub mod buffer;
+pub mod canvas;
 pub mod editor;
+pub mod form;
 pub mod term;
 pub mod text;

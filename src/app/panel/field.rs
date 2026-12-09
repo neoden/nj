@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use crate::app::command::TextInput;
 use crate::text::Text;
 use crate::text::movement::{self, Motion};
 
@@ -14,6 +15,29 @@ pub struct Field {
 }
 
 impl Field {
+    /// What the keyboard does to text, done to this field. Returns whether
+    /// the contents changed, as opposed to the cursor or the selection.
+    pub fn take(&mut self, input: &TextInput) -> bool {
+        match input {
+            TextInput::Move { motion, extend } => {
+                self.move_cursor(*motion, *extend);
+                false
+            }
+            TextInput::Insert(text) => {
+                self.insert(text);
+                true
+            }
+            TextInput::Delete(motion) => {
+                self.delete(*motion);
+                true
+            }
+            TextInput::SelectAll => {
+                self.select_all();
+                false
+            }
+        }
+    }
+
     pub fn contents(&self) -> String {
         self.text.to_string()
     }
@@ -51,7 +75,7 @@ impl Field {
         self.text.remove(range);
     }
 
-    pub fn move_cursor(&mut self, motion: Motion, extend: bool) {
+    fn move_cursor(&mut self, motion: Motion, extend: bool) {
         self.cursor = self.target(motion);
         if !extend {
             self.anchor = self.cursor;

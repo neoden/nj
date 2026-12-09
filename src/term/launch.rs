@@ -9,9 +9,11 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
+use crate::app::{App, Exit};
 use crate::buffer::Buffer;
 use crate::buffer::language::{self, Language};
-use crate::editor::{self, Editor, Exit};
+use crate::editor::Command as EditorCommand;
+use crate::editor::select::line_number;
 
 /// `nj [--socket PATH] [--language NAME] [FILE]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -76,26 +78,31 @@ pub fn start(args: &Args, pipe: Option<impl Read>) -> Result<Start> {
     if let Some(language) = args.language {
         buffer.set_language(language);
     }
-    Ok(Start { buffer, place: None })
+    Ok(Start {
+        buffer,
+        place: None,
+    })
 }
 
 impl Start {
-    /// The editor, on a screen of `size`, columns and rows. Sized before
-    /// the cursor is put in its place: placing it brings it on screen, and
-    /// a view that has no size yet has no screen. The place is then shown
-    /// in the middle of the screen, with what is around it on both sides.
-    pub fn editor(self, size: (usize, usize)) -> Editor {
-        let mut editor = Editor::new(self.buffer);
-        editor.resize(size.0, size.1);
+    /// The application, on a screen of `size`, columns and rows. Sized
+    /// before the cursor is put in its place: placing it brings it on
+    /// screen, and an editor that has no area yet has no screen. The place is
+    /// then shown in the middle of the screen, with what is around it on
+    /// both sides.
+    pub fn app(self, size: (usize, usize)) -> App {
+        let mut app = App::new(self.buffer);
+        app.resize(size.0, size.1);
         let Some(place) = self.place else {
-            return editor;
+            return app;
         };
-        match place {
-            Place::At { line, column } => editor.go_to(line, column),
-            Place::Lines { first, last } => editor.select_lines(first, last),
-        }
-        editor.center();
-        editor
+        let to_place = match place {
+            Place::At { line, column } => EditorCommand::PlaceCursor { line, column },
+            Place::Lines { first, last } => EditorCommand::SelectLines { first, last },
+        };
+        app.execute(to_place);
+        app.execute(EditorCommand::Center);
+        app
     }
 }
 
@@ -150,10 +157,10 @@ fn readings(named: &str) -> Vec<(&str, Place)> {
     let before = path
         .rsplit_once(':')
         .filter(|(shorter, _)| !shorter.is_empty())
-        .and_then(|(shorter, line)| Some((shorter, editor::line_number(line)?)));
+        .and_then(|(shorter, line)| Some((shorter, line_number(line)?)));
 
     if let Some((from, to)) = last.split_once('-') {
-        let (Some(from), Some(to)) = (editor::line_number(from), editor::line_number(to)) else {
+        let (Some(from), Some(to)) = (line_number(from), line_number(to)) else {
             return Vec::new();
         };
         let (first, last) = (from.min(to), from.max(to));
@@ -161,15 +168,27 @@ fn readings(named: &str) -> Vec<(&str, Place)> {
         // `file:42:7-50` is columns of one line: the cursor goes to the
         // first of them.
         if let Some((shorter, line)) = before {
-            readings.push((shorter, Place::At { line, column: first }));
+            readings.push((
+                shorter,
+                Place::At {
+                    line,
+                    column: first,
+                },
+            ));
         }
         return readings;
     }
 
-    let Some(last) = editor::line_number(last) else {
+    let Some(last) = line_number(last) else {
         return Vec::new();
     };
-    let mut readings = vec![(path, Place::At { line: last, column: 0 })];
+    let mut readings = vec![(
+        path,
+        Place::At {
+            line: last,
+            column: 0,
+        },
+    )];
     // Two numbers are a line and a column.
     if let Some((shorter, line)) = before {
         readings.push((shorter, Place::At { line, column: last }));
@@ -181,11 +200,11 @@ fn readings(named: &str) -> Vec<(&str, Place)> {
 /// what a pipeline downstream receives written to `downstream`. An abort
 /// hands nothing on and fails, so that a pipeline or a commit waiting on
 /// the editor stops there.
-pub fn conclude(editor: &Editor, mut downstream: &mut dyn Write) -> Result<u8> {
-    if editor.exit() == Some(Exit::Abort) {
+pub fn conclude(app: &App, mut downstream: &mut dyn Write) -> Result<u8> {
+    if app.exit() == Some(Exit::Abort) {
         return Ok(1);
     }
-    editor.buffer().finish(&mut downstream)?;
+    app.buffer().finish(&mut downstream)?;
     Ok(0)
 }
 
@@ -200,10 +219,10 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    pub fn of(editor: &Editor) -> Result<Self> {
+    pub fn of(app: &App) -> Result<Self> {
         let mut downstream = Vec::new();
-        let code = conclude(editor, &mut downstream)?;
-        let stdout = editor
+        let code = conclude(app, &mut downstream)?;
+        let stdout = app
             .buffer()
             .is_pipeline()
             .then(|| String::from_utf8_lossy(&downstream).into_owned());

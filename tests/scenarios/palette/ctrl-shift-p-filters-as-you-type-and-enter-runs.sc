@@ -11,7 +11,6 @@ size 40 16
 paste "one\ntwo\nthree"
 key Ctrl+Home
 key Ctrl+Shift+P
-wait
 
 --- the palette opens: every command, the one nearest the query highlighted
  0|1 one

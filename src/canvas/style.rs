@@ -1,4 +1,4 @@
-//! How a cell is drawn, as the editor sees it. Two independent channels:
+//! How a cell is drawn, as whoever draws it sees it. Two independent channels:
 //! what the text is, which decides its colour, and what state lies under
 //! it. Kept apart so that a keyword stays a keyword inside a selection and
 //! on the current line, without a variant for every combination. The
@@ -82,8 +82,9 @@ impl Ink {
     }
 }
 
-/// What lies under the text: a state of the editor, not of the text. A cell
-/// under several of them takes one, the topmost; the order is the view's.
+/// What lies under the text: a state of whoever draws, not of the text. A
+/// cell under several of them takes one, the topmost; the order is
+/// `LineHighlight`'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mark {
     #[default]

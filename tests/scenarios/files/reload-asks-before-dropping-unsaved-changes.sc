@@ -32,7 +32,6 @@ key Esc
 3-7|
 
 key Ctrl+Shift+P
-wait
 type "reload"
 key Enter
 
@@ -49,7 +48,6 @@ key Esc
 3-7|
 
 key Ctrl+Shift+P
-wait
 type "reload"
 key Enter
 type "r"

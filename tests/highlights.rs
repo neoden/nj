@@ -274,7 +274,9 @@ fn check(file: &File) -> Vec<String> {
         builder.append(&code);
         let text = builder.finish();
         let mut syntax = Syntax::new(file.language).expect("the grammar is in this build");
-        let work = syntax.hand_out(&text).expect("a new syntax is not parsed yet");
+        let work = syntax
+            .hand_out(&text)
+            .expect("a new syntax is not parsed yet");
         syntax.take(work.run());
         let tokens = syntax.tokens(&text, 0..text.len());
 
@@ -332,7 +334,7 @@ fn holds(claim: &Claim, line: &str, start: usize, tokens: &[Token<'_>]) -> Resul
 
 /// What the character at `byte` is called. Tokens nest and an inner one
 /// comes after the one around it, so the last that covers the byte is the
-/// innermost — the one the screen shows (`editor::view`, `LineHighlight`).
+/// innermost — the one the screen shows (`canvas::line`, `LineHighlight`).
 fn name_at<'a>(tokens: &[Token<'a>], byte: usize) -> Option<&'a str> {
     tokens
         .iter()

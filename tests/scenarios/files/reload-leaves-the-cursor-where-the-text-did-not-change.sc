@@ -49,7 +49,6 @@ key Right
 wait
 key Esc
 key Ctrl+Shift+P
-wait
 type "reload"
 key Enter
 

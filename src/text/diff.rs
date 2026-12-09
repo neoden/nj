@@ -77,16 +77,14 @@ fn shared(pairs: impl Iterator<Item = (char, char)>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::selection::SelectionSet;
-    use crate::text::transaction::Transaction;
+    use crate::text::transaction;
 
     /// The changes, after checking that they do turn `old` into `new`.
     fn diff(old: &str, new: &str) -> Vec<Change> {
         let mut text = Text::from_str(old);
         let changes = changes(&text, &Text::from_str(new));
 
-        let selections = SelectionSet::single(0);
-        Transaction::over_lines(&selections, changes.clone(), selections.clone()).apply(&mut text);
+        transaction::apply(&changes, &mut text);
         assert_eq!(text.to_string(), new);
 
         changes

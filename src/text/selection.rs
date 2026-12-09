@@ -12,7 +12,7 @@ pub struct Selection {
     /// moving vertically, so that crossing a short line does not lose its
     /// horizontal position. It may lie past the end of the line the cursor
     /// is on. Always a column of the line, never a cell of a wrapped row:
-    /// rows change with the width of the view, and the line does not.
+    /// rows change with the width of the editor, and the line does not.
     pub goal_column: Option<usize>,
 }
 
@@ -50,7 +50,7 @@ impl Selection {
     }
 }
 
-/// Every cursor in one view. Always non-empty, always sorted, never
+/// Every cursor of one editor. Always non-empty, always sorted, never
 /// overlapping: commands may produce any set they like and normalization
 /// restores those invariants.
 #[derive(Debug, Clone, PartialEq, Eq)]

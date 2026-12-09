@@ -8,7 +8,6 @@
 size 100 5
 %shell rm notes.txt
 key Ctrl+Shift+P
-wait
 type "reload"
 key Enter
 
@@ -28,7 +27,6 @@ key Ctrl+S
 size 76 5
 type "draft"
 key Ctrl+Shift+P
-wait
 type "reload"
 key Enter
 

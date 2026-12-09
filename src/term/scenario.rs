@@ -5,7 +5,8 @@
 //!
 //! One instruction per line; blank lines and `#` comments are skipped.
 //!
-//!   size W H       the screen, in cells (40×10 until said otherwise)
+//! ```text
+//!   size W H      the screen, in cells (40×10 until said otherwise)
 //!   type "TEXT"    TEXT, keystroke by keystroke
 //!   key NAME       one key by its name, `Ctrl+Shift+L`, `Enter`, `F3`
 //!   paste "TEXT"   TEXT as one bracketed paste
@@ -66,6 +67,7 @@
 //!   ---ink CAPTION the same for the inks, the colours of the text: what
 //!                  changed since the last `---ink`. Two snapshots in a
 //!                  row when both matter.
+//! ```
 //!
 //! A line beginning with `%` sets the run up around the editor, and one
 //! beginning with `?` checks what the run can see and the screen cannot:
@@ -104,8 +106,8 @@ use crossterm::event::{
 use super::input;
 use super::launch::{self, Args, Outcome};
 use super::screen::Layer;
+use crate::app::key::Key;
 use crate::buffer::language::{self, Language};
-use crate::editor::key::Key;
 
 /// A line of a scenario, as the file is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -608,7 +610,12 @@ mod tests {
             Some(Instruction::Count("step".to_owned()))
         );
         let grows = |measures: &'static [Measure], growth| {
-            Some(Instruction::Grows(measures, "step".to_owned(), growth, None))
+            Some(Instruction::Grows(
+                measures,
+                "step".to_owned(),
+                growth,
+                None,
+            ))
         };
         assert_eq!(
             parse("?requested step constant").unwrap(),

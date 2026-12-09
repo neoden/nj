@@ -1,4 +1,4 @@
-//! The editor's dealings with files: saving, saving as, opening another
+//! The application's dealings with files: saving, saving as, opening another
 //! file in place of this one, leaving — and the questions any of those may
 //! raise on the way. What a save was for is carried through the question
 //! and picked up again once the text has reached the disk.
@@ -8,24 +8,24 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+use super::dialogue::{After, Answer, Blocked, Dialogue};
 use super::job::Report;
-use super::panel::{After, Answer, Confirm, Panel};
-use super::workspace::BufferId;
-use super::{Editor, Exit, key};
+use super::{App, Exit};
 use crate::buffer::{Backing, Buffer, Stamp};
+use crate::editor::{Editor, Event};
 
 /// How often the file behind a buffer is looked at. Seconds are plenty: the
 /// check is a `stat`, and the save it guards asks again anyway.
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 
-impl Editor {
-    /// Keeps an eye on the file behind a buffer, so that another writer is
-    /// noticed before `Ctrl+S` runs into them (#12). The worker only says
+impl App {
+    /// Keeps an eye on the file behind the buffer, so that another writer
+    /// is noticed before `Ctrl+S` runs into them (#12). The worker only says
     /// that the stamp moved; whether it matters is checked on arrival.
-    pub(super) fn watch(&mut self, id: BufferId) {
+    pub(super) fn watch(&mut self) {
         // Whatever file the buffer had before is no longer its concern.
-        self.unwatch(id);
-        let Backing::File { path, on_disk } = self.workspace.buffer(id).backing() else {
+        self.unwatch();
+        let Backing::File { path, on_disk } = self.buffer.backing() else {
             return;
         };
         let (path, mut seen) = (path.clone(), *on_disk);
@@ -33,14 +33,14 @@ impl Editor {
             let now = Stamp::of(&path);
             (now != seen).then(|| {
                 seen = now;
-                Report::FileChanged(id)
+                Report::FileChanged
             })
         });
-        self.watchers.insert(id, job);
+        self.watcher = Some(job);
     }
 
-    fn unwatch(&mut self, id: BufferId) {
-        if let Some(job) = self.watchers.remove(&id) {
+    fn unwatch(&mut self) {
+        if let Some(job) = self.watcher.take() {
             self.jobs.cancel(job);
         }
     }
@@ -51,7 +51,7 @@ impl Editor {
         // A buffer with no name yet is asked for one; what the save was for
         // rides along.
         if self.buffer().is_unnamed() {
-            return self.open_save_as(after);
+            return self.ask_name(after);
         }
         if self.write(after.clone()) {
             self.proceed(after);
@@ -63,7 +63,9 @@ impl Editor {
     /// and the answer carries `after` on. True once written.
     fn write(&mut self, after: After) -> bool {
         if self.buffer().changed_on_disk() {
-            self.panel = Some(Panel::Confirm(Confirm::overwrite(after)));
+            self.ask(Dialogue::Changed {
+                saving: Some(after),
+            });
             return false;
         }
         self.write_anyway()
@@ -109,7 +111,7 @@ impl Editor {
             return;
         }
         if path.exists() {
-            self.panel = Some(Panel::Confirm(Confirm::replace(path, after)));
+            self.ask(Dialogue::Exists { path, after });
             return;
         }
         self.save_under(path, after);
@@ -122,8 +124,7 @@ impl Editor {
         if !self.report(outcome) {
             return;
         }
-        let id = self.workspace.focused_buffer();
-        self.watch(id);
+        self.watch();
         if copy {
             self.message = Some(format!("Copied to {name}"));
         }
@@ -142,7 +143,7 @@ impl Editor {
     pub(super) fn request_quit(&mut self) {
         match self.buffer().is_modified() {
             false => self.exit = Some(Exit::Quit),
-            true => self.panel = Some(Panel::Confirm(Confirm::before_quitting())),
+            true => self.ask(Dialogue::Unsaved(Blocked::Quit)),
         }
     }
 
@@ -151,7 +152,7 @@ impl Editor {
     pub(super) fn request_abort(&mut self) {
         match self.buffer().is_modified() {
             false => self.exit = Some(Exit::Abort),
-            true => self.panel = Some(Panel::Confirm(Confirm::abort())),
+            true => self.ask(Dialogue::Unsaved(Blocked::Abort)),
         }
     }
 
@@ -164,7 +165,7 @@ impl Editor {
         }
         match self.buffer().is_modified() {
             false => self.replace(path),
-            true => self.panel = Some(Panel::Confirm(Confirm::before_opening(path))),
+            true => self.ask(Dialogue::Unsaved(Blocked::Open(path))),
         }
     }
 
@@ -176,17 +177,24 @@ impl Editor {
         let buffer = self.buffer();
         match buffer.path().is_some() && buffer.is_modified() {
             false => self.reload(),
-            true => self.panel = Some(Panel::Confirm(Confirm::before_reloading())),
+            true => self.ask(Dialogue::Unsaved(Blocked::Reload)),
         }
     }
 
-    /// The text as the file holds it now, taken in as one edit.
+    /// The text as the file holds it now, taken in as one edit. The editor
+    /// is told the text changed and brings its own cursors through it.
+    /// What it has to say about that — a replacement broken off — is said
+    /// after the application's own word.
     fn reload(&mut self) {
-        let (view, buffer) = self.workspace.focus_edit();
-        match buffer.reload(view.selections()) {
-            Ok(selections) => {
-                self.edited(selections);
-                self.message = Some("Reloaded from disk".to_owned());
+        match self.buffer.reload() {
+            Ok(()) => {
+                self.message = None;
+                self.notify(Event::TextChanged);
+                let reloaded = "Reloaded from disk";
+                self.message = Some(match self.message.take() {
+                    Some(said) => format!("{reloaded} · {said}"),
+                    None => reloaded.to_owned(),
+                });
             }
             Err(error) => self.message = Some(format!("{error:#}")),
         }
@@ -202,33 +210,70 @@ impl Editor {
             }
         };
         self.close_panel();
-        self.occurrences = None;
         self.message = None;
-        self.unwatch(self.workspace.focused_buffer());
-        let id = self.workspace.replace(buffer);
-        // The search carries over, found again in the new text. Started
-        // over rather than caught up: every buffer counts its versions from
-        // zero, so the new one's version says nothing about the old one's.
-        self.search = self
-            .search
-            .take()
-            .and_then(|search| self.new_session(search.query().clone()));
-        self.watch(id);
+        self.unwatch();
+        // The new buffer gets an editor of its own, which starts over —
+        // cursors, scrolling — on the same area of the screen. Its reply
+        // to being told the area is what replaces the state the old
+        // editor last said it was in.
+        self.editor = Editor::new(&buffer);
+        self.buffer = buffer;
+        self.notify(Event::Resized(self.ui_layout.text));
+        self.watch();
     }
 
-    /// The question closes before its answer is carried out, since the
-    /// answer may raise a question of its own.
-    pub(super) fn answer(&mut self, key: char) {
-        let Some(Panel::Confirm(confirm)) = &self.panel else {
+    /// `Enter` in a field the application asked for: the path typed there
+    /// is opened, or saved under. The conversation is over before that is
+    /// carried out, since carrying it out may begin another. With nothing
+    /// typed there is nothing to do, and what a save was for is dropped
+    /// with the field.
+    pub(super) fn submit_own(&mut self, values: Vec<String>) {
+        let dialogue = self.dialogue.take();
+        self.drop_panel();
+        let typed = values.into_iter().next().unwrap_or_default();
+        let typed = typed.trim();
+        if typed.is_empty() {
             return;
-        };
-        // The letters are commands, not text, so they are read off the
-        // physical key rather than the current keyboard layout.
-        let Some(answer) = confirm.answer(key::physical_key(key)) else {
-            return;
-        };
-        self.close_panel();
+        }
+        match dialogue {
+            Some(Dialogue::Open) => self.open(PathBuf::from(typed)),
+            Some(Dialogue::Name { after, .. }) => self.save_as(PathBuf::from(typed), after),
+            // The other conversations ask questions, and have no field.
+            _ => {}
+        }
+    }
 
+    /// An answer to a question of the application's own. The conversation
+    /// is over before the answer is carried out, since carrying it out may
+    /// begin another.
+    pub(super) fn answer_own(&mut self, key: char) {
+        let Some(answer) = self
+            .dialogue
+            .as_ref()
+            .and_then(|dialogue| dialogue.answer(key))
+        else {
+            return;
+        };
+        self.drop_panel();
+        self.carry_out(answer);
+    }
+
+    /// `Enter` in a list of the application's own: the item picked is
+    /// carried out. The conversation is over before that, as with an
+    /// answer, since the choice may begin another.
+    pub(super) fn picked_own(&mut self, label: &str) {
+        let Some(answer) = self
+            .dialogue
+            .as_ref()
+            .and_then(|dialogue| dialogue.picked(label))
+        else {
+            return;
+        };
+        self.drop_panel();
+        self.carry_out(answer);
+    }
+
+    fn carry_out(&mut self, answer: Answer) {
         match answer {
             Answer::Save(after) => self.save(after),
             Answer::Quit => self.exit = Some(Exit::Quit),
@@ -241,6 +286,7 @@ impl Editor {
             }
             Answer::Replace(path, after) => self.save_under(path, after),
             Answer::Abort => self.exit = Some(Exit::Abort),
+            Answer::Run(command) => self.execute(command),
         }
     }
 }

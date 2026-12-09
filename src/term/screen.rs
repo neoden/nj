@@ -46,8 +46,8 @@ use std::fmt::Write as _;
 
 use anyhow::{Context, Result, bail};
 
-use super::grid::{Cell, Grid};
-use crate::editor::style::{Ink, Mark};
+use crate::canvas::grid::{Cell, Grid};
+use crate::canvas::style::{Ink, Mark};
 
 /// What a snapshot shows under the text: a scenario's `---` shows the
 /// marks, its `---ink` the inks.
@@ -276,7 +276,7 @@ fn frame(screen: &Screen, previous: Option<&Screen>, layer: Layer) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::style::CellStyle;
+    use crate::canvas::style::CellStyle;
 
     /// `ab` is a keyword on the current line: a cell with both an ink and
     /// a mark worth a letter.
@@ -296,7 +296,7 @@ mod tests {
         grid.put_str(0, 0, "1 ", gutter);
         grid.put_str(2, 0, "ab", keyword_on_current_line());
         grid.put_str(4, 0, "c", CellStyle::marked(Mark::Cursor));
-        // The rest of the current line is painted to the edge, as `compose`
+        // The rest of the current line is painted to the edge, as the editor
         // does, and shows up as letters where the text shows nothing.
         grid.put_str(5, 0, "     ", CellStyle::marked(Mark::CurrentLine));
         grid.put_str(0, 2, "status", CellStyle::of(Ink::Status));

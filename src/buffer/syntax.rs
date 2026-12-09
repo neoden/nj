@@ -575,8 +575,8 @@ mod rust_tests {
     use std::path::Path;
 
     use super::*;
+    use crate::buffer::Buffer;
     use crate::buffer::language;
-    use crate::buffer::{Buffer, EditKind};
     use crate::text::selection::{Selection, SelectionSet};
     use crate::text::transaction::{CursorAfter, Transaction};
 
@@ -635,7 +635,7 @@ mod rust_tests {
             Transaction::edit(&SelectionSet::single(at), CursorAfter::EndOfChange, |_| {
                 (at..at, "\n    let x = 1;\n".to_owned())
             });
-        buffer.apply(transaction, EditKind::Other);
+        buffer.apply(transaction.changes(), None);
         buffer.reparse();
 
         assert_eq!(
@@ -665,7 +665,7 @@ mod rust_tests {
         let transaction = Transaction::edit(&selections, CursorAfter::EndOfChange, |selection| {
             (selection.range(), "longer".to_owned())
         });
-        buffer.apply(transaction, EditKind::Other);
+        buffer.apply(transaction.changes(), None);
         buffer.reparse();
 
         assert_eq!(
@@ -682,7 +682,7 @@ mod rust_tests {
             Transaction::edit(&SelectionSet::single(9), CursorAfter::EndOfChange, |_| {
                 (9..9, "\nfn b() {}".to_owned())
             });
-        buffer.apply(transaction, EditKind::Other);
+        buffer.apply(transaction.changes(), None);
         buffer.undo();
         buffer.reparse();
 
@@ -695,7 +695,7 @@ mod rust_tests {
             Transaction::edit(&SelectionSet::single(at), CursorAfter::EndOfChange, |_| {
                 (at..at, text.to_owned())
             });
-        buffer.apply(transaction, EditKind::Other);
+        buffer.apply(transaction.changes(), None);
     }
 
     #[test]
@@ -816,7 +816,7 @@ mod markdown_tests {
     use std::path::Path;
 
     use super::*;
-    use crate::buffer::{Buffer, EditKind};
+    use crate::buffer::Buffer;
     use crate::text::selection::SelectionSet;
     use crate::text::transaction::{CursorAfter, Transaction};
 
@@ -846,7 +846,7 @@ mod markdown_tests {
             Transaction::edit(&SelectionSet::single(4), CursorAfter::EndOfChange, |_| {
                 (4..5, "x".to_owned())
             });
-        buffer.apply(transaction, EditKind::Other);
+        buffer.apply(transaction.changes(), None);
         buffer.reparse();
         assert_eq!(buffer.text().to_string(), "a `bx c\n");
         assert!(names_at(&buffer, 3).is_empty());
