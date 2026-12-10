@@ -21,7 +21,7 @@
 //! with nothing at all, is left out: the numbers say what was skipped.
 //!
 //! Mark letters: `-` current line, `~` selected, `=` a search hit, `^` a
-//! caret. Ink letters: `k` keyword, `s` string, `c` comment, `t` type,
+//! caret, `#` the letter a link of the preview's page is picked by. Ink letters: `k` keyword, `s` string, `c` comment, `t` type,
 //! `f` function, `n` constant, `b` builtin, `l` label, `` ` `` code on the
 //! page of the preview that no language colours. A letter is for
 //! what the text alone does not tell: the editor's own furniture — the
@@ -74,6 +74,7 @@ fn mark_letter(mark: Mark) -> char {
         Mark::Matched => '=',
         Mark::Selected => '~',
         Mark::Cursor => '^',
+        Mark::Hint => '#',
     }
 }
 

@@ -32,7 +32,8 @@ const fn face(face: Face) -> Look {
 }
 
 /// One row per role. To show a role another way, change its row.
-const LOOKS: [(Roles, Look); 12] = [
+const LOOKS: [(Roles, Look); 13] = [
+    (Roles::TABLE_HEAD, face(Face::BOLD)),
     // Dim, like the editor's own rules.
     (
         Roles::RULE,

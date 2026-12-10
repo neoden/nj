@@ -4,15 +4,24 @@ use std::iter::Peekable;
 use std::ops::Range;
 use std::sync::Arc;
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
+};
 
 use super::page::{Content, Level, Marker, Page, Piece, Roles, Unit};
+use super::table::{Align, Record, Table};
 
-/// A paragraph or a heading becomes a text unit. A quote and a list are
-/// not units: the blocks inside them are, and each has the quote or the
-/// item of the list among its levels. Every other block is put on the page
-/// as its source lines, with no levels, even inside a quote: the lines are
-/// shown as written, `>` and all.
+/// A paragraph or a heading becomes a text unit; a block of code or of
+/// HTML, a line unit for each of its lines; a rule, a rule unit; a table,
+/// a record unit for each of its records. A quote and a list are not
+/// units: the blocks inside them are, and each has the quote or the item
+/// of the list among its levels.
+///
+/// A block of any other kind is put on the page as its source lines, with
+/// no levels, even inside a quote: the lines are shown as written, `>`
+/// and all. With the extensions of the parser asked for here there is no
+/// such block. The rule is for one that an extension turned on later
+/// brings.
 ///
 /// A block has a gap above it, except the first block of the page and the
 /// blocks of a tight list.
@@ -43,8 +52,9 @@ pub fn build(source: &str) -> Page {
         // it. That is how the parser gives the items of a tight list.
         if is_inline(next) {
             builder.list_is(Spacing::Tight);
+            let at = events.peek().map_or(source.len(), |(_, range)| range.start);
             let pieces = inline(source, &mut events, plain.clone());
-            builder.text(pieces);
+            builder.text(shown_at(source, pieces, at));
             continue;
         }
         let Some((event, range)) = events.next() else {
@@ -62,7 +72,7 @@ pub fn build(source: &str) -> Page {
                 let pieces = inline(source, &mut events, plain.clone());
                 // The end of the paragraph.
                 events.next();
-                builder.text(pieces);
+                builder.text(shown_at(source, pieces, range.start));
             }
             Event::Start(Tag::Heading { level, .. }) => {
                 let roles = match level {
@@ -113,7 +123,56 @@ pub fn build(source: &str) -> Page {
                 events.next();
                 builder.code(texts, roles);
             }
+            // A block of HTML is not shown as what it describes. Its lines
+            // are put on the page as written, like the lines of code with
+            // no language, but with no role: they are not code.
+            Event::Start(Tag::HtmlBlock) => {
+                let mut texts = Vec::new();
+                while let Some((Event::Html(_) | Event::Text(_), _)) = events.peek() {
+                    texts.extend(events.next().map(|(_, range)| range));
+                }
+                // The end of the block.
+                events.next();
+                builder.code(texts, Roles::empty());
+            }
             Event::Rule => builder.add(Content::Rule(range.start), builder.gap()),
+            Event::Start(Tag::Table(alignments)) => {
+                let aligns: Vec<Align> = alignments
+                    .iter()
+                    .map(|alignment| match alignment {
+                        Alignment::None | Alignment::Left => Align::Left,
+                        Alignment::Center => Align::Center,
+                        Alignment::Right => Align::Right,
+                    })
+                    .collect();
+                // Each record: where it starts, and the text of its cells.
+                let mut records: Vec<(usize, Vec<Vec<Piece>>)> = Vec::new();
+                // The role of the text of the cells being read.
+                let mut roles = Roles::empty();
+                while let Some((event, range)) = events.next() {
+                    match event {
+                        Event::End(TagEnd::Table) => break,
+                        Event::Start(Tag::TableHead) => {
+                            roles = Roles::TABLE_HEAD;
+                            records.push((range.start, Vec::new()));
+                        }
+                        Event::Start(Tag::TableRow) => {
+                            roles = Roles::empty();
+                            records.push((range.start, Vec::new()));
+                        }
+                        Event::Start(Tag::TableCell) => {
+                            let marks = Marks { roles, link: None };
+                            let cell = inline(source, &mut events, marks);
+                            if let Some((_, cells)) = records.last_mut() {
+                                cells.push(cell);
+                            }
+                        }
+                        // The ends of the cells, the rows and the header.
+                        _ => {}
+                    }
+                }
+                builder.table(records, &aligns);
+            }
             Event::Start(_) => {
                 skip(&mut events);
                 builder.source_lines(range);
@@ -338,6 +397,26 @@ impl Builder<'_> {
         }
     }
 
+    /// Adds the records of a table, one unit per record. Each is given
+    /// where it starts and the text of its cells; the first is the header.
+    /// The columns are measured here, once, from all the records, and
+    /// every record gets the same description of the table.
+    fn table(&mut self, records: Vec<(usize, Vec<Vec<Piece>>)>, aligns: &[Align]) {
+        let cells = records.iter().map(|(_, cells)| cells);
+        let table = Arc::new(Table::measure(cells, aligns));
+        let mut gap = self.gap();
+        for (index, (start, cells)) in records.into_iter().enumerate() {
+            let record = Record {
+                cells,
+                table: table.clone(),
+                index,
+                start,
+            };
+            self.add(Content::Record(record), gap);
+            gap = None;
+        }
+    }
+
     /// Adds a unit inside everything that is open.
     fn add(&mut self, content: Content, gap: Option<usize>) {
         let levels = self
@@ -496,9 +575,18 @@ fn inline<'a>(
                     Tag::Emphasis => inside.roles |= Roles::EMPHASIS,
                     Tag::Strong => inside.roles |= Roles::STRONG,
                     Tag::Strikethrough => inside.roles |= Roles::STRUCK,
-                    Tag::Link { dest_url, .. } => {
+                    Tag::Link {
+                        link_type,
+                        dest_url,
+                        ..
+                    } => {
                         inside.roles |= Roles::LINK;
-                        inside.link = Some(Arc::from(&*dest_url));
+                        // The parser gives `<a@b.c>` as the bare address.
+                        let address = match link_type {
+                            LinkType::Email => format!("mailto:{dest_url}"),
+                            _ => dest_url.to_string(),
+                        };
+                        inside.link = Some(Arc::from(address));
                     }
                     _ => {}
                 }
@@ -522,8 +610,16 @@ fn inline<'a>(
                 };
                 pieces.push(piece(source, &text, inside, &code));
             }
-            Event::SoftBreak | Event::HardBreak => pieces.push(Piece {
+            // A line break in the source is a space on the page.
+            Event::SoftBreak => pieces.push(Piece {
                 verbatim: false,
+                ..piece(source, " ", range, &marks)
+            }),
+            // One that the source forces, with two spaces or a `\` at
+            // the end of the line, is a space that ends the row.
+            Event::HardBreak => pieces.push(Piece {
+                verbatim: false,
+                roles: marks.roles | Roles::BREAK,
                 ..piece(source, " ", range, &marks)
             }),
             _ => pieces.push(piece(source, &source[range.clone()], range, &marks)),
@@ -538,6 +634,16 @@ struct Marks {
     roles: Roles,
     /// The address of the link the text is in.
     link: Option<Arc<str>>,
+}
+
+/// The pieces of a block that has text, or one empty piece at `at` if it
+/// shows nothing: `[](https://x)` alone. The unit has a place in the
+/// source either way, which the order of the units on the page needs.
+fn shown_at(source: &str, pieces: Vec<Piece>, at: usize) -> Vec<Piece> {
+    match pieces.is_empty() {
+        true => vec![verbatim(source, at..at)],
+        false => pieces,
+    }
 }
 
 /// A piece that is these bytes of the source as they are, with no roles.
@@ -587,12 +693,15 @@ mod tests {
     /// piece is its text and where it starts in the source; a piece that is
     /// not verbatim has `~` before the text.
     fn built(source: &str) -> Vec<String> {
+        shown(&build(source).units)
+    }
+
+    fn shown(units: &[Unit]) -> Vec<String> {
         let show = |piece: &Piece| {
             let mark = if piece.verbatim { "" } else { "~" };
             format!("{mark}{:?}@{}", piece.text, piece.source.start)
         };
-        build(source)
-            .units
+        units
             .iter()
             .map(|unit| match &unit.content {
                 Content::Text(pieces) => {
@@ -601,6 +710,14 @@ mod tests {
                 }
                 Content::Line(piece) => format!("L {}", show(piece)),
                 Content::Rule(start) => format!("R @{start}"),
+                Content::Record(record) => {
+                    let cells: Vec<String> = record
+                        .cells
+                        .iter()
+                        .map(|cell| cell.iter().map(show).collect::<Vec<_>>().join(" "))
+                        .collect();
+                    format!("| {} |@{}", cells.join(" | "), record.start)
+                }
             })
             .collect()
     }
@@ -646,6 +763,7 @@ mod tests {
                     Content::Text(pieces) => pieces.iter().map(|piece| &*piece.text).collect(),
                     Content::Line(piece) => piece.text.clone(),
                     Content::Rule(_) => "---".to_owned(),
+                    Content::Record(record) => format!("record {}", record.index),
                 };
                 format!("{levels} {gap} {text}")
             })
@@ -805,10 +923,42 @@ mod tests {
     }
 
     #[test]
-    fn a_block_shown_as_source_has_no_levels_in_a_quote() {
-        assert_eq!(built("> <p>\n> a\n"), [r#"L "> <p>"@0"#, r#"L "> a"@6"#]);
-        let page = build("> <p>\n> a\n");
-        assert!(page.units.iter().all(|unit| unit.levels.is_empty()));
+    fn a_block_of_html_is_its_lines_inside_what_it_is_written_in() {
+        // The lines as written, without the `>` of the quote: the quote
+        // is their level.
+        assert_eq!(built("> <p>\n> a\n"), [r#"L "<p>"@2"#, r#"L "a"@8"#]);
+        assert_eq!(nesting("> <p>\n> a\n"), ["> - <p>", "> - a"]);
+        // They are not code: they have no role.
+        let page = build("<div>\nx\n</div>\n");
+        let plain = page.units.iter().all(|unit| match &unit.content {
+            Content::Line(piece) => piece.roles.is_empty(),
+            _ => false,
+        });
+        assert!(plain);
+    }
+
+    /// The units of a block that the builder puts on the page as its
+    /// source. No block the parser gives now is shown that way, so the
+    /// builder is asked for it here, with the bytes of the block.
+    fn as_source(source: &str, block: Range<usize>) -> Vec<Unit> {
+        let mut builder = Builder {
+            source,
+            units: Vec::new(),
+            open: Vec::new(),
+        };
+        builder.source_lines(block);
+        builder.units
+    }
+
+    #[test]
+    fn a_block_shown_as_source_is_its_whole_lines_with_no_levels() {
+        // The block is the two lines after the paragraph, from the `<` on.
+        let source = "text\n\n  <x>\n  y\n\n";
+        let units = as_source(source, 8..15);
+        // The first line is taken from its start, indentation and all,
+        // and the empty line after the block is left out.
+        assert_eq!(shown(&units), [r#"L "  <x>"@6"#, r#"L "  y"@12"#]);
+        assert!(units.iter().all(|unit| unit.levels.is_empty()));
     }
 
     #[test]
@@ -872,8 +1022,53 @@ mod tests {
     }
 
     #[test]
+    fn a_block_that_shows_nothing_still_has_its_place_in_the_source() {
+        // A paragraph and an item of nothing but an empty link: each is a
+        // unit with one empty piece where its block starts, and the units
+        // stay in the order of the source.
+        let page = build("a\n\n[](http://x)\n\n- [](http://y)\n- b\n");
+        let starts: Vec<usize> = page.units.iter().map(Unit::start).collect();
+        assert_eq!(starts, [0, 3, 19, 34]);
+        assert!(starts.is_sorted());
+    }
+
+    #[test]
+    fn an_address_of_mail_in_angle_brackets_is_a_link_to_mail() {
+        let page = build("write to <a@b.c>\n");
+        let links: Vec<Option<&str>> = first_text(&page)
+            .iter()
+            .map(|piece| piece.link.as_deref())
+            .collect();
+        assert_eq!(links, [None, Some("mailto:a@b.c")]);
+    }
+
+    #[test]
     fn a_line_break_inside_a_paragraph_is_a_space() {
         assert_eq!(built("one\ntwo\n"), [r#"T "one"@0 ~" "@3 "two"@4"#]);
+    }
+
+    #[test]
+    fn a_forced_line_break_is_a_space_with_the_role_of_a_break() {
+        // Forced with two spaces at the end of the line, and with `\`.
+        for source in ["one  \ntwo\n", "one\\\ntwo\n"] {
+            let page = build(source);
+            let roles: Vec<(&str, Roles)> = first_text(&page)
+                .iter()
+                .map(|piece| (piece.text.as_str(), piece.roles))
+                .collect();
+            assert_eq!(
+                roles,
+                [
+                    ("one", Roles::empty()),
+                    (" ", Roles::BREAK),
+                    ("two", Roles::empty()),
+                ],
+                "{source:?}"
+            );
+        }
+        // A break that is not forced has no role.
+        let page = build("one\ntwo\n");
+        assert!(first_text(&page).iter().all(|piece| piece.roles.is_empty()));
     }
 
     #[test]
@@ -895,9 +1090,9 @@ mod tests {
     }
 
     #[test]
-    fn other_blocks_are_their_source_lines() {
+    fn the_units_of_a_page_are_in_the_order_of_the_source() {
         assert_eq!(
-            // Two blocks of HTML are shown as source; the rule is a unit.
+            // Two blocks of HTML, a paragraph between them, and a rule.
             built("<div>\n\ntext\n\n<p>\nx\n</p>\n\n---\n"),
             [
                 r#"L "<div>"@0"#,
@@ -908,11 +1103,6 @@ mod tests {
                 r#"R @25"#,
             ]
         );
-    }
-
-    #[test]
-    fn a_block_keeps_the_indentation_before_it() {
-        assert_eq!(built("  <div>\n"), [r#"L "  <div>"@0"#]);
     }
 
     #[test]
@@ -960,6 +1150,42 @@ mod tests {
             nesting("- ```\n  one\n  two\n  ```\n"),
             ["* - one", ". - two"]
         );
+    }
+
+    #[test]
+    fn a_table_is_a_record_unit_for_its_header_and_each_of_its_rows() {
+        // The line of dashes under the header is not a record. The marks
+        // inside a cell are read as in a paragraph.
+        assert_eq!(
+            built("| a | b |\n|---|---|\n| *c* | d |\n"),
+            [r#"| "a"@2 | "b"@6 |@0"#, r#"| "c"@23 | "d"@28 |@20"#,]
+        );
+        // The gap is above the header only. In a quote every record has
+        // the quote's level.
+        assert_eq!(
+            nesting("p\n\n> | a |\n> |---|\n> | b |\n"),
+            [" - p", "> 0 record 0", "> - record 1"]
+        );
+    }
+
+    #[test]
+    fn the_records_of_a_table_share_what_is_known_of_its_columns() {
+        let page = build("| a | b |\n|---|---|\n| one two | c |\n");
+        let tables: Vec<_> = page
+            .units
+            .iter()
+            .map(|unit| match &unit.content {
+                Content::Record(record) => record.table.clone(),
+                _ => panic!("every unit here is a record"),
+            })
+            .collect();
+        assert!(Arc::ptr_eq(&tables[0], &tables[1]));
+        let wholes: Vec<usize> = tables[0]
+            .columns
+            .iter()
+            .map(|column| column.whole)
+            .collect();
+        assert_eq!(wholes, [7, 1]);
     }
 
     #[test]

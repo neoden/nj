@@ -5,6 +5,7 @@ use anyhow::Result;
 
 use nj::term::socket::{self, Server};
 use nj::term::system_clipboard::SystemClipboard;
+use nj::term::system_opener::SystemOpener;
 use nj::term::terminal::{self, Terminal};
 use nj::term::{event_loop, launch};
 
@@ -24,7 +25,10 @@ fn main() -> Result<ExitCode> {
     let term = Terminal::enter()?;
     let mut server = Server::new();
     let size = server.frame_size(event_loop::terminal_size()?);
-    let mut app = start.app(size).with_desktop(SystemClipboard::new());
+    let mut app = start
+        .app(size)
+        .with_desktop(SystemClipboard::new())
+        .with_opener(SystemOpener);
     if !term.keyboard_enhanced {
         app.say("Legacy keyboard: some combinations are unavailable");
     }

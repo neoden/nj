@@ -120,9 +120,15 @@ impl App {
     fn save_under(&mut self, path: PathBuf, after: After) {
         let copy = self.buffer().is_pipeline();
         let name = path.display().to_string();
+        let language = self.buffer().language().name;
         let outcome = self.buffer_mut().save_as(path);
         if !self.report(outcome) {
             return;
+        }
+        // The new name may be of another language, and the page was built
+        // for the one the buffer had.
+        if self.buffer().language().name != language {
+            self.reader = None;
         }
         self.watch();
         if copy {

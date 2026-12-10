@@ -106,6 +106,11 @@ fn set_style(out: &mut impl Write, style: CellStyle) -> Result<()> {
             SetForegroundColor(theme::BACKGROUND.into()),
             SetBackgroundColor(theme::FOREGROUND.into())
         )?,
+        Mark::Hint => queue!(
+            out,
+            SetForegroundColor(theme::BACKGROUND.into()),
+            SetBackgroundColor(theme::HINT.into())
+        )?,
     }
     for (face, attribute) in [
         (Face::BOLD, Attribute::Bold),

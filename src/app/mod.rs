@@ -9,6 +9,7 @@ pub mod input;
 pub mod job;
 pub mod key;
 pub mod keymap;
+pub mod links;
 mod panel;
 mod status_bar;
 mod ui_layout;
@@ -30,6 +31,7 @@ use crate::preview::reader::Reader;
 use command::{Command, File, PanelCommand, ProgramCommand, ReaderCommand, TextInput};
 use dialogue::{After, Dialogue};
 use job::{JobId, Jobs, Message, Report};
+use links::Opener;
 use panel::{Asker, Panel};
 use status_bar::StatusBar;
 use ui_layout::UiLayout;
@@ -67,6 +69,8 @@ pub struct App {
     /// The preview. While it is there, its page is shown in place of the
     /// text, and the editor gets no keys.
     reader: Option<Reader>,
+    /// What opens the links of the preview's page, once one is connected.
+    opener: Option<Box<dyn Opener>>,
     /// The conversation of the application's own that is going on, if one
     /// is: the question in the panel is its.
     dialogue: Option<Dialogue>,
@@ -96,6 +100,7 @@ impl App {
             clipboard: Clipboard::default(),
             panel: None,
             reader: None,
+            opener: None,
             dialogue: None,
             message: None,
             exit: None,
@@ -155,6 +160,7 @@ impl App {
                 // the next parse starts now.
                 self.parse();
             }
+            Report::Said(message) => self.say(message),
             Report::Looked(job) => self.jobs.looked(job),
             Report::Ended(job) => self.jobs.ended(job),
         }
@@ -271,13 +277,7 @@ impl App {
         match command {
             Command::Editor(command) => self.edit(command),
             Command::Panel(command) => self.panel_command(command),
-            Command::Reader(ReaderCommand::Close) => self.reader = None,
-            Command::Reader(ReaderCommand::Click { row, column }) => self.click_page(row, column),
-            Command::Reader(ReaderCommand::Scroll(scroll)) => {
-                if let Some(reader) = &mut self.reader {
-                    reader.scroll(scroll, self.ui_layout.text);
-                }
-            }
+            Command::Reader(command) => self.reader_command(command),
             Command::Program(command) => self.program_command(command),
         }
         // The syntax tree is not caught up here: an edit left it with the
@@ -304,6 +304,38 @@ impl App {
             PanelCommand::MoveChoice(delta) => {
                 if let Some(Panel::Picker(picker)) = &mut self.panel {
                     picker.move_selection(delta);
+                }
+            }
+        }
+    }
+
+    /// A command of the preview's, while its page is shown: the reader's,
+    /// given the area the page is shown in. Closing the preview, a click
+    /// and opening a link need the application as well.
+    fn reader_command(&mut self, command: ReaderCommand) {
+        let area = self.ui_layout.text;
+        let Some(reader) = &mut self.reader else {
+            return;
+        };
+        match command {
+            ReaderCommand::Close => self.reader = None,
+            ReaderCommand::Click { row, column } => self.click_page(row, column),
+            ReaderCommand::Scroll(scroll) => reader.scroll(scroll, area),
+            ReaderCommand::NextLabels => {
+                if !reader.next_labels(area) {
+                    self.say("No links on the screen");
+                }
+            }
+            ReaderCommand::HideLabels => reader.hide_labels(),
+            // Read off the physical key: the letter `a` is under `ф` in
+            // a Cyrillic layout.
+            ReaderCommand::PickLink(letter) => {
+                reader.pick(key::physical_key(key::lowercase(letter)), area);
+            }
+            ReaderCommand::ReleaseLink => reader.release(),
+            ReaderCommand::OpenLink => {
+                if let Some(address) = reader.link().map(str::to_owned) {
+                    self.open_link(&address);
                 }
             }
         }
@@ -401,10 +433,26 @@ impl App {
     }
 
     /// A click while the page of the preview is shown. On the page it
-    /// closes whatever panel is open, as a click on the text does.
+    /// closes whatever panel is open, as a click on the text does, and
+    /// then it is the preview's: it selects the link it landed on. A click
+    /// on the link that is selected already opens it.
+    ///
+    /// A click that closed a panel opens nothing, though it landed on the
+    /// selected link: it was aimed at the panel going away, not at the
+    /// link. It still selects, as a click that closes a panel over the
+    /// text still puts the cursor.
     fn click_page(&mut self, row: usize, column: usize) {
-        if self.cell_in_text(row, column).is_some() {
-            self.close_panel();
+        let Some((row, column)) = self.cell_in_text(row, column) else {
+            return;
+        };
+        let closed_a_panel = self.panel.is_some();
+        self.close_panel();
+        let Some(reader) = &mut self.reader else {
+            return;
+        };
+        let again = reader.click(row, column, self.ui_layout.text);
+        if let Some(address) = again.filter(|_| !closed_a_panel) {
+            self.open_link(&address);
         }
     }
 
@@ -579,7 +627,17 @@ impl App {
         doing.extend(picking.as_deref());
         match scrolled {
             Some(percent) => {
-                doing.push("Preview");
+                // While the letters of the links are shown, the bar says
+                // that a letter is waited for. The letters may be off the
+                // screen after scrolling, and the keys still pick by them.
+                // Otherwise the address of the selected link, so that it
+                // is seen before the link is opened.
+                let reader = self.reader.as_ref();
+                let link = reader.and_then(Reader::link);
+                doing.push(match reader.is_some_and(Reader::labels) {
+                    true => "Pick a link",
+                    false => link.unwrap_or("Preview"),
+                });
                 right = format!("{right} · {percent}%");
             }
             None => {

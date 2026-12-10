@@ -26,6 +26,7 @@ use super::scenario::{self, Expect, Growth, Instruction, Line, Measure};
 use super::screen::{Frames, Layer, Screen};
 use super::{event_loop, growth, meter};
 use crate::app::App;
+use crate::app::links::{Ending, Opener};
 use crate::buffer::syntax;
 use crate::canvas::grid::Grid;
 use crate::editor::clipboard::Desktop;
@@ -47,12 +48,18 @@ pub fn grid(app: &mut App, size: (usize, usize)) -> Grid {
 }
 
 /// Whether a `?` line holds. `ended` is how the editor exited, `None`
-/// while it runs; `clipboard` is what the desktop clipboard holds; a file
-/// is read from the run's directory, which is the working directory. The
-/// error says what was found and what was claimed, in the language's own
-/// quoting. Shared with the sandbox binary, whose run has the same things
-/// to check and only keeps them elsewhere.
-pub fn check(expect: &Expect, ended: Option<&Outcome>, clipboard: Option<String>) -> Result<()> {
+/// while it runs; `clipboard` is what the desktop clipboard holds;
+/// `opened` is the last address the editor handed to the desktop to open;
+/// a file is read from the run's directory, which is the working
+/// directory. The error says what was found and what was claimed, in the
+/// language's own quoting. Shared with the sandbox binary, whose run has
+/// the same things to check and only keeps them elsewhere.
+pub fn check(
+    expect: &Expect,
+    ended: Option<&Outcome>,
+    clipboard: Option<String>,
+    opened: Option<String>,
+) -> Result<()> {
     use scenario::quote;
     match expect {
         Expect::Exit(code) => match ended {
@@ -83,6 +90,15 @@ pub fn check(expect: &Expect, ended: Option<&Outcome>, clipboard: Option<String>
             Some(held) => bail!("the clipboard holds {}, not {}", quote(&held), quote(text)),
             None => bail!("the clipboard holds nothing, not {}", quote(text)),
         },
+        Expect::Opened(address) => match (address, opened) {
+            (Some(address), Some(opened)) if *address == opened => Ok(()),
+            (None, None) => Ok(()),
+            (Some(address), Some(opened)) => {
+                bail!("opened {}, not {}", quote(&opened), quote(address))
+            }
+            (Some(address), None) => bail!("nothing was opened, not {}", quote(address)),
+            (None, Some(opened)) => bail!("opened {}", quote(&opened)),
+        },
     }
 }
 
@@ -90,6 +106,7 @@ pub fn check(expect: &Expect, ended: Option<&Outcome>, clipboard: Option<String>
 struct Sandbox {
     app: Option<App>,
     pasteboard: Pasteboard,
+    opened: Opened,
     size: (usize, usize),
     frames: Frames,
     /// The counts that `%measure` lines began, by the name each gave.
@@ -127,6 +144,7 @@ impl Sandbox {
             app: None,
             counts: HashMap::new(),
             pasteboard: Pasteboard::default(),
+            opened: Opened::default(),
             size: DEFAULT_SIZE,
             frames: Frames::default(),
         }
@@ -150,7 +168,11 @@ impl Sandbox {
         let start = launch::start(&args, stdin.map(Cursor::new))?;
         self.size = DEFAULT_SIZE;
         self.frames = Frames::default();
-        self.app = Some(start.app(self.size).with_desktop(self.pasteboard.clone()));
+        let app = start
+            .app(self.size)
+            .with_desktop(self.pasteboard.clone())
+            .with_opener(self.opened.clone());
+        self.app = Some(app);
         Ok(())
     }
 
@@ -483,7 +505,8 @@ fn pass(
                     _ => None,
                 };
                 let clipboard = sandbox.pasteboard.read();
-                check(&expect, ended, clipboard).with_context(at)?;
+                let opened = sandbox.opened.last();
+                check(&expect, ended, clipboard, opened).with_context(at)?;
                 continue;
             }
             // Whatever the stage: the editor, if any, is dropped with the
@@ -585,6 +608,27 @@ impl Desktop for Pasteboard {
 
     fn write(&mut self, text: &str) {
         self.set(text.to_owned());
+    }
+}
+
+/// The fake opener of links. It opens nothing and keeps the addresses it
+/// was handed, for a `?opened` line to read. The sandbox shares it with
+/// the editor.
+#[derive(Clone, Default)]
+struct Opened(Rc<RefCell<Vec<String>>>);
+
+impl Opened {
+    fn last(&self) -> Option<String> {
+        self.0.borrow().last().cloned()
+    }
+}
+
+impl Opener for Opened {
+    /// Keeps the address. Nothing was started, so nothing is left to wait
+    /// for, and it never fails.
+    fn open(&mut self, address: &str) -> Result<Ending> {
+        self.0.borrow_mut().push(address.to_owned());
+        Ok(Box::new(|| Ok(())))
     }
 }
 

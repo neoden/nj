@@ -57,10 +57,15 @@ mod live {
     /// editor is told it is under Wayland, whatever the sandbox runs under,
     /// so it picks these two and no others.
     const CLIPBOARD: &str = ".clipboard";
+    /// The fake opener of links: a helper named as the desktop's own
+    /// (`system_opener.rs`), which opens nothing and adds the address it
+    /// was given to this file, one to a line.
+    const OPENED: &str = ".opened";
     const HELPERS: &str = ".bin";
     const HELPER_SCRIPTS: &[(&str, &str)] = &[
         ("wl-copy", "cat > \"$CLIPBOARD\""),
         ("wl-paste", "cat \"$CLIPBOARD\" 2>/dev/null"),
+        ("xdg-open", "printf '%s\\n' \"$1\" >> \"$OPENED\""),
     ];
     const DESKTOP: (&str, &str) = ("WAYLAND_DISPLAY", "sandbox");
 
@@ -237,10 +242,12 @@ mod live {
         /// The helpers, written into the directory.
         fn prepare(&self) -> Result<()> {
             fs::create_dir_all(HELPERS)?;
-            let clipboard = std::env::current_dir()?.join(CLIPBOARD);
+            let here = std::env::current_dir()?;
+            let clipboard = shell_quote(&here.join(CLIPBOARD));
+            let opened = shell_quote(&here.join(OPENED));
             for (name, body) in HELPER_SCRIPTS {
                 let path = Path::new(HELPERS).join(name);
-                let script = format!("#!/bin/sh\nCLIPBOARD={}\n{body}\n", shell_quote(&clipboard));
+                let script = format!("#!/bin/sh\nCLIPBOARD={clipboard}\nOPENED={opened}\n{body}\n");
                 fs::write(&path, script)?;
                 fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
             }
@@ -325,7 +332,10 @@ mod live {
                         _ => None,
                     };
                     let clipboard = fs::read_to_string(CLIPBOARD).ok();
-                    sandbox::check(&expect, ended, clipboard)?;
+                    let opened = fs::read_to_string(OPENED)
+                        .ok()
+                        .and_then(|all| all.lines().last().map(str::to_owned));
+                    sandbox::check(&expect, ended, clipboard, opened)?;
                 }
             }
             Ok("ok\n".to_owned())

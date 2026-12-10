@@ -3,9 +3,11 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::look;
 use super::page::{Content, Level, Marker, Piece, Roles, Unit};
+use super::table;
 use crate::canvas::grid::TAB_WIDTH;
 use crate::text::layout::{self, Glyph};
 
@@ -18,6 +20,15 @@ pub struct RowPiece<'a> {
     pub roles: Roles,
     /// The source byte the text starts at, for a verbatim piece.
     pub source: Option<usize>,
+    /// The address of the link the text is of. The parts of one link, on
+    /// one row or on several, have the same address by identity: the
+    /// same `Arc`, not only the same text.
+    pub link: Option<&'a Arc<str>>,
+    /// The columns the text takes, counted from the left edge of the row,
+    /// where its prefix starts. `rows` sets them once the row is whole;
+    /// whoever draws the row and whoever asks what a click landed on both
+    /// read them, so the two cannot disagree.
+    pub columns: Range<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +43,10 @@ pub struct Row<'a> {
 
 /// What a quote puts to the left of a row.
 const QUOTE_BAR: &str = "▌ ";
+/// How far apart the tab stops are in a line shown as written: a line of
+/// code, mostly. The width a tab has in most code, and the one Markdown
+/// itself counts with.
+const LINE_TAB_STOP: usize = 4;
 /// One column of a horizontal rule.
 const RULE_LINE: &str = "─";
 /// The marker of an item of a list with bullets.
@@ -65,6 +80,7 @@ pub fn rows(unit: &Unit, width: usize) -> Vec<Row<'_>> {
     let mut content = match &unit.content {
         Content::Text(pieces) => text_rows(pieces, width),
         Content::Line(piece) => line_rows(piece, width),
+        Content::Record(record) => table::rows(record, width),
         // One row, filled with the line from edge to edge.
         Content::Rule(start) => vec![Row {
             prefix: String::new(),
@@ -72,6 +88,8 @@ pub fn rows(unit: &Unit, width: usize) -> Vec<Row<'_>> {
                 text: Cow::Owned(RULE_LINE.repeat(width)),
                 roles: Roles::RULE,
                 source: None,
+                link: None,
+                columns: 0..0,
             }],
             start: *start,
         }],
@@ -84,9 +102,21 @@ pub fn rows(unit: &Unit, width: usize) -> Vec<Row<'_>> {
             0 => first.clone(),
             _ => rest.clone(),
         };
+        place(row);
     }
     rows.extend(content);
     rows
+}
+
+/// Gives every piece of a row its columns: after the prefix, one after
+/// another. A piece is as wide as `Canvas::put_str` makes it.
+fn place(row: &mut Row) {
+    let mut column = layout::line_width(&row.prefix, TAB_WIDTH);
+    for piece in &mut row.pieces {
+        let width = layout::line_width(&piece.text, TAB_WIDTH);
+        piece.columns = column..column + width;
+        column += width;
+    }
 }
 
 /// What these levels put to the left of a row, the outermost first. With
@@ -119,44 +149,83 @@ fn prefix(levels: &[Level], markers: bool) -> String {
 
 /// Cuts a line into rows between clusters. An empty line is one empty row.
 /// A cluster wider than a row gets a row to itself.
+///
+/// A tab goes to the next tab stop, counted from the start of the line.
 fn line_rows(piece: &Piece, width: usize) -> Vec<Row<'_>> {
     let mut rows = Vec::new();
     let mut row_start = 0;
     let mut row_width = 0;
-    for cell in layout::cells(&piece.text, TAB_WIDTH) {
+    // The tabs of the row being read: where each is in the text, and how
+    // many columns it takes.
+    let mut tabs: Vec<(usize, usize)> = Vec::new();
+    for cell in layout::cells(&piece.text, LINE_TAB_STOP) {
         if row_start < cell.byte && row_width + cell.width > width {
-            rows.push(line_row(piece, row_start..cell.byte));
+            rows.push(line_row(piece, row_start..cell.byte, &tabs));
+            tabs.clear();
             row_start = cell.byte;
             row_width = 0;
         }
+        if cell.glyph == Glyph::Tab {
+            tabs.push((cell.byte, cell.width));
+        }
         row_width += cell.width;
     }
-    rows.push(line_row(piece, row_start..piece.text.len()));
+    rows.push(line_row(piece, row_start..piece.text.len(), &tabs));
     rows
 }
 
-/// The row that shows bytes `range` of the piece's text.
-fn line_row(piece: &Piece, range: Range<usize>) -> Row<'_> {
-    let source = piece.verbatim.then(|| piece.source.start + range.start);
+/// The row that shows bytes `range` of the piece's text. `tabs` are the
+/// tabs among those bytes. Each is shown as the spaces it stands for: a
+/// piece of its own, which is of no byte of the source. So the text
+/// between the tabs stays as it is in the source, byte for byte, and can
+/// be coloured by the tokens that lie on those bytes.
+fn line_row<'a>(piece: &'a Piece, range: Range<usize>, tabs: &[(usize, usize)]) -> Row<'a> {
+    let source_of = |byte: usize| piece.verbatim.then(|| piece.source.start + byte);
+    let text = |bytes: Range<usize>| RowPiece {
+        source: source_of(bytes.start),
+        text: Cow::Borrowed(&piece.text[bytes]),
+        roles: piece.roles,
+        link: piece.link.as_ref(),
+        columns: 0..0,
+    };
+
+    let mut pieces = Vec::new();
+    let mut from = range.start;
+    for (byte, columns) in tabs {
+        if from < *byte {
+            pieces.push(text(from..*byte));
+        }
+        pieces.push(RowPiece {
+            text: Cow::Owned(" ".repeat(*columns)),
+            roles: piece.roles,
+            source: None,
+            link: None,
+            columns: 0..0,
+        });
+        from = byte + 1;
+    }
+    // The text after the last tab. A row with nothing in it still has one
+    // piece, empty, so that it has a place in the source.
+    if from < range.end || pieces.is_empty() {
+        pieces.push(text(from..range.end));
+    }
     Row {
         prefix: String::new(),
-        start: source.unwrap_or(piece.source.start),
-        pieces: vec![RowPiece {
-            text: Cow::Borrowed(&piece.text[range]),
-            roles: piece.roles,
-            source,
-        }],
+        start: source_of(range.start).unwrap_or(piece.source.start),
+        pieces,
     }
 }
 
 /// One grapheme cluster of a unit's text.
-struct Cluster {
+pub(super) struct Cluster {
     /// Index of the piece it is in.
     piece: usize,
     /// Where it starts in the piece's text.
     byte: usize,
-    width: usize,
-    space: bool,
+    pub(super) width: usize,
+    pub(super) space: bool,
+    /// A forced line break: the word after it starts a new row.
+    breaks: bool,
 }
 
 /// Wraps text by words. A word is a run of clusters without a space, and it
@@ -166,7 +235,10 @@ struct Cluster {
 /// spaces before it. Otherwise it starts a new row, and those spaces are
 /// dropped. A word wider than a row is cut between clusters. A cluster wider
 /// than a row gets a row to itself.
-fn text_rows(pieces: &[Piece], width: usize) -> Vec<Row<'_>> {
+///
+/// A piece with the role of a break is a space that ends the row: the word
+/// after it starts a new one, whether it would have fitted or not.
+pub(super) fn text_rows(pieces: &[Piece], width: usize) -> Vec<Row<'_>> {
     let clusters = clusters(pieces);
     let mut rows = Vec::new();
     // The current row is `clusters[row_start..row_end]`.
@@ -182,11 +254,14 @@ fn text_rows(pieces: &[Piece], width: usize) -> Vec<Row<'_>> {
             // Spaces at the end of the unit.
             break;
         }
-        let gap_width = total_width(&clusters[next..word_start]);
+        let gap = &clusters[next..word_start];
+        let gap_width = total_width(gap);
+        let forced = gap.iter().any(|cluster| cluster.breaks);
         let word_width = total_width(&clusters[word_start..word_end]);
         next = word_end;
 
-        if row_start < row_end && row_width + gap_width + word_width <= width {
+        let fits = row_width + gap_width + word_width <= width;
+        if row_start < row_end && fits && !forced {
             row_end = word_end;
             row_width += gap_width + word_width;
             continue;
@@ -222,7 +297,7 @@ fn text_rows(pieces: &[Piece], width: usize) -> Vec<Row<'_>> {
 ///
 /// A piece shown in capitals is measured in capitals: `ß` is one column
 /// and `SS` is two. The cluster still points into the piece's own text.
-fn clusters(pieces: &[Piece]) -> Vec<Cluster> {
+pub(super) fn clusters(pieces: &[Piece]) -> Vec<Cluster> {
     let mut clusters = Vec::new();
     for (piece, content) in pieces.iter().enumerate() {
         let upper = look::of(content.roles).upper;
@@ -239,6 +314,7 @@ fn clusters(pieces: &[Piece]) -> Vec<Cluster> {
                 byte: cell.byte,
                 width,
                 space: cell.glyph == Glyph::Text(" "),
+                breaks: content.roles.contains(Roles::BREAK),
             });
         }
     }
@@ -291,6 +367,8 @@ fn row<'a>(pieces: &'a [Piece], clusters: &[Cluster], range: Range<usize>) -> Ro
             },
             roles: piece.roles,
             source: piece.verbatim.then(|| piece.source.start + begin),
+            link: piece.link.as_ref(),
+            columns: 0..0,
         });
         from = to;
     }
@@ -387,6 +465,25 @@ mod tests {
         assert_eq!(
             shown(&item(None), 7),
             expected(&[("▌", 0), ("▌   one", 0), ("▌   two", 4)])
+        );
+    }
+
+    #[test]
+    fn a_forced_break_ends_the_row_though_the_next_word_would_fit() {
+        // `one two` then a break, then `three four`.
+        let forced = Piece {
+            roles: Roles::BREAK,
+            ..replaced(" ", 7..10)
+        };
+        let pieces = vec![verbatim("one two", 0), forced, verbatim("three four", 10)];
+        assert_eq!(
+            laid(pieces.clone(), 40),
+            expected(&[("one two", 0), ("three four", 10)])
+        );
+        // The rows on each side of it still wrap by words.
+        assert_eq!(
+            laid(pieces, 5),
+            expected(&[("one", 0), ("two", 4), ("three", 10), ("four", 16)])
         );
     }
 
@@ -538,12 +635,16 @@ mod tests {
                         RowPiece {
                             text: "one ".into(),
                             roles: Roles::empty(),
-                            source: Some(0)
+                            source: Some(0),
+                            link: None,
+                            columns: 0..4,
                         },
                         RowPiece {
                             text: "&".into(),
                             roles: Roles::STRONG,
-                            source: None
+                            source: None,
+                            link: None,
+                            columns: 4..5,
                         },
                     ],
                     start: 0,
@@ -553,7 +654,9 @@ mod tests {
                     pieces: vec![RowPiece {
                         text: "two".into(),
                         roles: Roles::empty(),
-                        source: Some(10)
+                        source: Some(10),
+                        link: None,
+                        columns: 0..3,
                     }],
                     start: 10,
                 },
@@ -606,8 +709,53 @@ mod tests {
         };
         rows(&unit, width)
             .iter()
-            .map(|row| (row.pieces[0].text.to_string(), row.start))
+            .map(|row| {
+                let text = row.pieces.iter().map(|piece| &*piece.text).collect();
+                (text, row.start)
+            })
             .collect()
+    }
+
+    #[test]
+    fn a_tab_in_a_line_goes_to_the_next_tab_stop() {
+        // Stops every four columns: after `a` three spaces, after `bcd`
+        // one, and a tab at a stop takes four.
+        assert_eq!(
+            laid_line("a\tbcd\te\t\tf", 0, 40),
+            expected(&[("a   bcd e       f", 0)])
+        );
+        // The stops are counted from the start of the line, also on the
+        // rows after a cut.
+        assert_eq!(
+            laid_line("abcde\tf", 0, 5),
+            expected(&[("abcde", 0), ("   f", 5)])
+        );
+    }
+
+    #[test]
+    fn the_text_between_tabs_keeps_its_place_in_the_source() {
+        let unit = Unit {
+            content: Content::Line(verbatim("\tab\tcd", 10)),
+            levels: Vec::new(),
+            gap: None,
+        };
+        let rows = rows(&unit, 40);
+        let pieces: Vec<(&str, Option<usize>)> = rows[0]
+            .pieces
+            .iter()
+            .map(|piece| (&*piece.text, piece.source))
+            .collect();
+        // The spaces of a tab are of no byte of the source.
+        assert_eq!(
+            pieces,
+            [
+                ("    ", None),
+                ("ab", Some(11)),
+                ("  ", None),
+                ("cd", Some(14)),
+            ]
+        );
+        assert_eq!(rows[0].start, 10);
     }
 
     #[test]

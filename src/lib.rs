@@ -10,6 +10,9 @@
 //! around the application. Two more stand beside them, below the editor:
 //! `form` — the description of a form, which the editor writes and the
 //! application shows; `canvas` — the grid of cells a frame is drawn on.
+//! One stands beside the editor, on the same layers below: `preview` — a
+//! buffer shown as a page to read, which the application puts on the
+//! screen in the editor's place.
 
 // A test comparing hits to `[0..1]` means exactly that array.
 #![cfg_attr(test, allow(clippy::single_range_in_vec_init))]

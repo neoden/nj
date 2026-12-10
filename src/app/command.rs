@@ -138,6 +138,21 @@ pub enum ReaderCommand {
         column: usize,
     },
     Scroll(Scroll),
+    /// Shows a letter beside every link on the screen. There are as many
+    /// letters as the alphabet has: with more links than that, each time
+    /// this shows the letters of the next lot of links. After the last
+    /// lot it takes the letters away.
+    NextLabels,
+    /// Takes the letters away.
+    HideLabels,
+    /// A key pressed while the letters are shown: selects the link that
+    /// has this letter. The letter is read off the physical key, so it
+    /// works in any keyboard layout.
+    PickLink(char),
+    /// Opens the link that is selected.
+    OpenLink,
+    /// Lets the selected link go.
+    ReleaseLink,
 }
 
 /// What the keyboard does to the text of a one-line field of a panel.
@@ -190,5 +205,6 @@ pub fn palette() -> Vec<(&'static str, Command)> {
         entry("Add cursor below", Edit::AddCursor(Forward)),
         entry("Toggle soft wrap", Edit::ToggleWrap),
         entry("Set language", Program::PickLanguage),
+        entry("Toggle preview", Program::Preview),
     ]
 }

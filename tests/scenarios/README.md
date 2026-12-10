@@ -91,6 +91,8 @@ The run's checks, of what the screen cannot show:
 | `?file NAME "TEXT"` | the file holds TEXT |
 | `?nopath NAME` | nothing is there |
 | `?clipboard "TEXT"` | the desktop clipboard holds TEXT |
+| `?opened "ADDRESS"` | the last address the editor handed to the desktop to open, a link of the preview, is ADDRESS |
+| `?opened` | it has handed over none |
 | `?requested NAME GROWTH` | over the values of `%for`, the bytes the editor asked for since `%measure NAME` have a shape of growth no faster than GROWTH: `constant`, `log` or `linear` |
 | `?retained NAME GROWTH` | the same for what the editor holds now over what it held at `%measure NAME` |
 | `?peak NAME GROWTH` | the same for the most it held at any moment since `%measure NAME`, over what it held there |
@@ -299,7 +301,8 @@ rows run together, `1-10|`. Trailing spaces are cut. The editor's own
 furniture, line numbers, rules and the status bar, gets no letters: it is
 told by where it is and what it says.
 
-Marks: `-` the current line, `~` selected, `=` a search hit, `^` a caret.
+Marks: `-` the current line, `~` selected, `=` a search hit, `^` a caret,
+`#` the letter a link of the preview's page is picked by.
 
 Inks: `k` keyword, `s` string, `c` comment, `t` type, `f` function,
 `n` constant, `b` builtin, `l` label, `m` module, `+` added, `-` deleted,
@@ -321,6 +324,9 @@ touched.
 
 The clipboard is a fake. It holds only what the scenario copies or what a
 `%clipboard` line puts there, and nothing from the real desktop.
+
+What opens a link is a fake too. A link opened in a scenario starts no
+browser: the fake keeps the address, and `?opened` reads it.
 
 Two things happen in the background: the syntax tree is parsed after an
 edit, and a file is watched for a change from outside. A `---` right

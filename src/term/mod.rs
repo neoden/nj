@@ -16,5 +16,6 @@ pub mod scenario;
 pub mod screen;
 pub mod socket;
 pub mod system_clipboard;
+pub mod system_opener;
 pub mod terminal;
 pub mod theme;

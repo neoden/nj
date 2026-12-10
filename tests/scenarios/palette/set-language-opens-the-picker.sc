@@ -22,7 +22,7 @@ type "lang"
 13| > lang
   |       ^
 14|────────────────────────────────────────
-15| 1/27 …cratch]* · Text · 1 lines · 1:13
+15| 1/28 …cratch]* · Text · 1 lines · 1:13
 
 key Enter
 

@@ -100,6 +100,8 @@ pub enum Mark {
     Matched,
     Selected,
     Cursor,
+    /// The letter a link of the preview's page is picked by.
+    Hint,
 }
 
 bitflags! {

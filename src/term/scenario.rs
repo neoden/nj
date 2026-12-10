@@ -42,6 +42,9 @@
 //!   ?file NAME "TEXT"   the file in the scenario's directory holds TEXT
 //!   ?nopath NAME   nothing is there, neither a file nor a directory
 //!   ?clipboard "TEXT"   the desktop clipboard holds TEXT
+//!   ?opened "ADDRESS"   the last address the editor handed to the desktop
+//!                  to open, a link of the preview, is ADDRESS
+//!   ?opened        it has handed over none
 //!   ?requested NAME GROWTH   over the passes of `%for`, the bytes the
 //!                  editor asked for since `%measure NAME`, freed or not,
 //!                  grow with the value no faster than GROWTH: `constant`,
@@ -236,6 +239,9 @@ pub enum Expect {
     NoPath(String),
     /// The desktop clipboard holds this text.
     Clipboard(String),
+    /// The last address the editor handed to the desktop to open is this
+    /// one. `None`: it has handed over none.
+    Opened(Option<String>),
 }
 
 /// What a `?` line reads of the count that `%measure` began.
@@ -375,6 +381,10 @@ pub fn parse(line: &str) -> Result<Option<Instruction>> {
             _ => bail!("?nopath takes one name"),
         },
         "?clipboard" => Instruction::Expect(Expect::Clipboard(quoted(rest)?)),
+        "?opened" => Instruction::Expect(Expect::Opened(match rest {
+            "" => None,
+            address => Some(quoted(address)?),
+        })),
         "%for" => match rest.split_whitespace().collect::<Vec<_>>()[..] {
             // Two points are on any formula of two unknowns: the third
             // is what tells one growth from another.
@@ -716,6 +726,18 @@ mod tests {
             parse("?nopath a.txt").unwrap(),
             Some(Instruction::Expect(Expect::NoPath("a.txt".to_owned())))
         );
+        assert_eq!(
+            parse(r#"?opened "http://x""#).unwrap(),
+            Some(Instruction::Expect(Expect::Opened(Some(
+                "http://x".to_owned()
+            ))))
+        );
+        // With no address: nothing was opened.
+        assert_eq!(
+            parse("?opened").unwrap(),
+            Some(Instruction::Expect(Expect::Opened(None)))
+        );
+        assert!(parse("?opened bare").is_err());
         for bad in [
             "?exit",
             "?exit x",

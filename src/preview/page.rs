@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use bitflags::bitflags;
 
+use super::table::Record;
+
 bitflags! {
     /// What a piece of text is in the document. A piece can be several of
     /// these at once. How a role looks on the screen is not said here: see
@@ -29,6 +31,11 @@ bitflags! {
         /// A line of a block of code. The reader colours it by the tokens
         /// of the language the block is written in.
         const CODE_LINE = 1 << 12;
+        /// The text of a cell of the header of a table.
+        const TABLE_HEAD = 1 << 13;
+        /// A forced line break inside a paragraph: the piece is a space,
+        /// and the text after it starts a new row.
+        const BREAK = 1 << 14;
     }
 }
 
@@ -109,6 +116,8 @@ pub enum Content {
     /// A horizontal rule, as wide as the page. The number is the source
     /// byte it starts at.
     Rule(usize),
+    /// One record of a table: its header, or one of the rows under it.
+    Record(Record),
 }
 
 impl Unit {
@@ -119,7 +128,38 @@ impl Unit {
             Content::Text(pieces) => pieces.first().map_or(0, |piece| piece.source.start),
             Content::Line(piece) => piece.source.start,
             Content::Rule(start) => *start,
+            Content::Record(record) => record.start,
         }
+    }
+
+    /// The source byte the text of the unit ends at: the end of its last
+    /// piece. A rule has no text, and ends where it starts.
+    pub fn end(&self) -> usize {
+        let last = |pieces: &[Piece]| pieces.last().map(|piece| piece.source.end);
+        match &self.content {
+            Content::Text(pieces) => last(pieces).unwrap_or_else(|| self.start()),
+            Content::Line(piece) => piece.source.end,
+            Content::Rule(start) => *start,
+            Content::Record(record) => record
+                .cells
+                .iter()
+                .rev()
+                .find_map(|cell| last(cell))
+                .unwrap_or(record.start),
+        }
+    }
+
+    /// The first piece of the text that starts at `byte` or after it, if
+    /// the unit is text. For a byte in the middle of a paragraph: where
+    /// the text goes on after it.
+    pub fn text_from(&self, byte: usize) -> Option<usize> {
+        let Content::Text(pieces) = &self.content else {
+            return None;
+        };
+        pieces
+            .iter()
+            .map(|piece| piece.source.start)
+            .find(|start| *start >= byte)
     }
 }
 

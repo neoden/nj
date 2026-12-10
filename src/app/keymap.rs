@@ -29,7 +29,7 @@ use super::key::{Key, KeyCode, Keystroke, Mods};
 use super::panel::Panel;
 use super::panel::picker;
 use crate::editor::{Command as Edit, Context as EditorContext};
-use crate::preview::reader::Scroll;
+use crate::preview::reader::{Reader, Scroll};
 use crate::text::movement::{Direction, Motion};
 
 /// What a binding is written with for its context: which component the
@@ -58,9 +58,16 @@ enum InPanel {
 #[derive(Debug, Clone, Copy)]
 struct Text;
 
-/// The context of the preview: its page is shown in place of the text.
-#[derive(Debug, Clone, Copy)]
-struct Preview;
+/// A context of the preview, whose page is shown in place of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InPreview {
+    /// The page is shown, whatever else.
+    Any,
+    /// The letters of the links are shown.
+    Labels,
+    /// A link is selected.
+    Link,
+}
 
 /// The context of the application itself, whatever else is going on.
 #[derive(Debug, Clone, Copy)]
@@ -93,11 +100,11 @@ impl Scope for EditorContext {
     }
 }
 
-impl Scope for Preview {
+impl Scope for InPreview {
     type Command = ReaderCommand;
 
     fn context(self) -> Context {
-        Context::Reader
+        Context::Reader(self)
     }
 }
 
@@ -115,7 +122,7 @@ enum Context {
     Panel(InPanel),
     /// The editor, in the middle of all of these; of none, always.
     Editor(EditorContext),
-    Reader,
+    Reader(InPreview),
     Program,
 }
 
@@ -132,7 +139,11 @@ impl Context {
             Context::Editor(context) => {
                 app.reader().is_none() && app.editor_context().contains(context)
             }
-            Context::Reader => app.reader().is_some(),
+            Context::Reader(InPreview::Any) => app.reader().is_some(),
+            Context::Reader(InPreview::Labels) => app.reader().is_some_and(Reader::labels),
+            Context::Reader(InPreview::Link) => {
+                app.reader().is_some_and(|reader| reader.link().is_some())
+            }
             Context::Program => true,
         }
     }
@@ -154,6 +165,7 @@ impl Context {
             (Context::Panel(Field), Context::Panel(Fields | Picker)) => true,
             // The editor in the middle of more is in the middle of less.
             (Context::Editor(less), Context::Editor(more)) => more.contains(less),
+            (Context::Reader(InPreview::Any), Context::Reader(_)) => true,
             (Context::Program, other) => !other.modal(),
             _ => self == other,
         }
@@ -185,7 +197,7 @@ pub fn available(command: &Command, app: &App) -> bool {
     let context = match command {
         Command::Editor(_) => Text.context(),
         Command::Panel(_) => InPanel::Any.context(),
-        Command::Reader(_) => Preview.context(),
+        Command::Reader(_) => InPreview::Any.context(),
         Command::Program(_) => Program.context(),
     };
     context.active(app)
@@ -205,13 +217,33 @@ pub fn resolve(stroke: Keystroke, app: &App) -> Option<Command> {
         return bound;
     }
 
-    // An answer is read off the key rather than the text, so that a shifted
-    // letter still answers and a layout the keymap does not know still works.
-    if let (Some(Panel::Question(_)), KeyCode::Char(answer)) = (app.panel(), stroke.key.code) {
+    // Two places wait for a letter rather than text: a question in the
+    // panel, and the page while the letters of its links are shown and no
+    // panel is over it. The letter is read off the key rather than the
+    // text, so that a shifted letter still counts and a layout the keymap
+    // does not know still works. A letter held with Ctrl or Alt is none:
+    // it means nothing there.
+    let question = matches!(app.panel(), Some(Panel::Question(_)));
+    let labels = !modal && InPreview::Labels.context().active(app);
+    if question || labels {
         let combination = stroke.key.mods.intersects(Mods::CTRL.union(Mods::ALT));
-        return (!combination).then_some(PanelCommand::Answer(answer).into());
+        let KeyCode::Char(letter) = stroke.key.code else {
+            return typed_letter(stroke, app);
+        };
+        if combination {
+            return None;
+        }
+        return Some(match question {
+            true => PanelCommand::Answer(letter).into(),
+            false => ReaderCommand::PickLink(letter).into(),
+        });
     }
 
+    typed_letter(stroke, app)
+}
+
+/// The command that types what a keystroke types, if it types anything.
+fn typed_letter(stroke: Keystroke, app: &App) -> Option<Command> {
     stroke
         .text
         .and_then(|character| typed(character.to_string(), app))
@@ -280,6 +312,7 @@ const MULTIPLE_CURSORS: EditorContext = EditorContext::MULTIPLE_CURSORS;
 
 use Direction::{Backward, Forward};
 use InPanel::{Any as AnyPanel, Field as InField, Fields as InFields, Picker as InPicker};
+use InPreview::{Any as Preview, Labels as PreviewLabels, Link as PreviewLink};
 use KeyCode::{
     Backspace, Char, Delete, Down, End, Enter, Esc, F, Home, Left, PageDown, PageUp, Right, Tab, Up,
 };
@@ -453,6 +486,14 @@ static KEYMAP: LazyLock<Vec<Binding>> = LazyLock::new(|| {
         // the text.
         bind(Home, CTRL, Preview, ReaderCommand::Scroll(Scroll::Start)),
         bind(End, CTRL, Preview, ReaderCommand::Scroll(Scroll::End)),
+        bind(Tab, NONE, Preview, ReaderCommand::NextLabels),
+        // A letter with the labels shown picks a link; `resolve` handles
+        // it, as it does the answer to a question.
+        bind(Enter, NONE, PreviewLink, ReaderCommand::OpenLink),
+        // `Esc` gives up one thing at a time: the letters, then the
+        // selected link, then the page.
+        bind(Esc, NONE, PreviewLabels, ReaderCommand::HideLabels),
+        bind(Esc, NONE, PreviewLink, ReaderCommand::ReleaseLink),
         bind(Esc, NONE, Preview, ReaderCommand::Close),
         // The application.
         bind(Char('v'), ALT, Program, ProgramCommand::Preview),
@@ -546,7 +587,7 @@ mod tests {
         let order = |context| match context {
             Context::Panel(_) => 0,
             Context::Editor(_) => 1,
-            Context::Reader => 2,
+            Context::Reader(_) => 2,
             Context::Program => 3,
         };
         let components: Vec<_> = KEYMAP

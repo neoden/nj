@@ -2,14 +2,15 @@
 //!
 //! `page` is what a builder makes from the text of a buffer. `markdown` is
 //! the builder for markdown. `layout` turns one unit of a page into rows of
-//! a given width. `look` says how each role of the text is shown. `reader`
-//! holds a page and draws it.
+//! a given width; for a record of a table it calls `table`. `look` says how
+//! each role of the text is shown. `reader` holds a page and draws it.
 
 pub mod layout;
 pub mod look;
 pub mod markdown;
 pub mod page;
 pub mod reader;
+pub mod table;
 
 use crate::buffer::language::Language;
 use page::Page;

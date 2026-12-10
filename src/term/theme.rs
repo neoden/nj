@@ -70,5 +70,10 @@ pub const SELECTION: Rgb = Rgb(0x29, 0x37, 0x50);
 /// editor gives the same code in the source of the document.
 pub const CODE: Rgb = STRING;
 
+/// What lies under the letter a link of the preview's page is picked by;
+/// the letter is in the background colour. The constant's gold: the
+/// lightest of the colours, so the letters are found at a glance.
+pub const HINT: Rgb = CONSTANT;
+
 pub const ADDED: Rgb = Rgb(0xa3, 0xb8, 0x84);
 pub const DELETED: Rgb = Rgb(0xc4, 0x7b, 0x6e);

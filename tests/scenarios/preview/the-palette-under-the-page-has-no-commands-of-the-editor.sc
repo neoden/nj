@@ -17,7 +17,7 @@ type "undo"
 5| > undo
  |       ^
 6|────────────────────────────────────────
-7| 0/7 · Preview …rkdown · 1 lines · 100%
+7| 0/8 · Preview …rkdown · 1 lines · 100%
 
 key Ctrl+A
 type "save"
@@ -41,5 +41,5 @@ type "undo"
 5| > undo
  |       ^
 6|────────────────────────────────────────
-7| 1/27   a.md · Markdown · 1 lines · 1:5
+7| 1/28   a.md · Markdown · 1 lines · 1:5
 
