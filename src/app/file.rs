@@ -182,7 +182,8 @@ impl App {
     }
 
     /// The text as the file holds it now, taken in as one edit. The editor
-    /// is told the text changed and brings its own cursors through it.
+    /// is told the text changed and brings its own cursors through it. The
+    /// preview, if its page is shown, is told too and builds the page again.
     /// What it has to say about that — a replacement broken off — is said
     /// after the application's own word.
     fn reload(&mut self) {
@@ -190,6 +191,9 @@ impl App {
             Ok(()) => {
                 self.message = None;
                 self.notify(Event::TextChanged);
+                if let Some(reader) = &mut self.reader {
+                    reader.text_changed(&self.buffer);
+                }
                 let reloaded = "Reloaded from disk";
                 self.message = Some(match self.message.take() {
                     Some(said) => format!("{reloaded} · {said}"),
@@ -212,6 +216,8 @@ impl App {
         self.close_panel();
         self.message = None;
         self.unwatch();
+        // The page of the preview was built from the old text.
+        self.reader = None;
         // The new buffer gets an editor of its own, which starts over —
         // cursors, scrolling — on the same area of the screen. Its reply
         // to being told the area is what replaces the state the old

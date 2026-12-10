@@ -170,6 +170,32 @@ impl Syntax {
             return Vec::new();
         };
         let mut tokens = highlight(self.grammar, tree, text, range.clone());
+        tokens.extend(self.inner(tree, text, range));
+        // Stable, so that the outer tokens stay before the inner ones that
+        // start where they do, and those of one grammar in its order.
+        tokens.sort_by_key(|token| token.range.start);
+        tokens
+    }
+
+    /// The tokens touching `range` that are of the pieces another grammar
+    /// reads, without the outer grammar's own, in order of their start.
+    /// For whoever shows the document another way and wants only the
+    /// colours of the code in it: in a Markdown file, the tokens of the
+    /// languages of its blocks of code and none of Markdown's.
+    ///
+    /// None before the first parse has come back.
+    pub fn inner_tokens(&self, text: &Text, range: Range<usize>) -> Vec<Token<'_>> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let mut tokens = self.inner(tree, text, range);
+        tokens.sort_by_key(|token| token.range.start);
+        tokens
+    }
+
+    /// The tokens of the pieces another grammar reads, not sorted.
+    fn inner(&self, tree: &Tree, text: &Text, range: Range<usize>) -> Vec<Token<'static>> {
+        let mut tokens = Vec::new();
         let Some(injections) = &self.grammar.injections else {
             return tokens;
         };
@@ -203,9 +229,6 @@ impl Syntax {
         for parsed in combined.iter() {
             tokens.extend(parsed.tokens(text, range.clone()));
         }
-        // Stable, so that the outer tokens stay before the inner ones that
-        // start where they do, and those of one grammar in its order.
-        tokens.sort_by_key(|token| token.range.start);
         tokens
     }
 

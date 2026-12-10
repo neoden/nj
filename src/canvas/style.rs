@@ -1,8 +1,11 @@
-//! How a cell is drawn, as whoever draws it sees it. Two independent channels:
-//! what the text is, which decides its colour, and what state lies under
-//! it. Kept apart so that a keyword stays a keyword inside a selection and
-//! on the current line, without a variant for every combination. The
-//! terminal layer that paints these does not care what they mean.
+//! How a cell is drawn, as whoever draws it sees it. Three independent
+//! channels: what the text is, which decides its colour; what state lies
+//! under it; and the face its letters are drawn in. Kept apart so that a
+//! keyword stays a keyword inside a selection and on the current line,
+//! without a variant for every combination. The terminal layer that paints
+//! these does not care what they mean.
+
+use bitflags::bitflags;
 
 /// What the text in a cell is: a part of the editor's own furniture, or a
 /// kind of token in the text.
@@ -30,6 +33,10 @@ pub enum Ink {
     /// `git diff` colours it, not the code in it.
     Added,
     Deleted,
+    /// Code on the page of the preview that no language colours: code
+    /// inside a line of prose, and the part of a block of code that is in
+    /// no token. Not a token of any language itself.
+    Code,
 }
 
 impl Ink {
@@ -95,10 +102,23 @@ pub enum Mark {
     Cursor,
 }
 
+bitflags! {
+    /// How the letters in a cell are drawn, in any combination. The
+    /// editor's text uses none; the page of the preview does.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct Face: u8 {
+        const BOLD = 1;
+        const ITALIC = 2;
+        const STRIKE = 4;
+        const UNDERLINE = 8;
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CellStyle {
     pub ink: Ink,
     pub mark: Mark,
+    pub face: Face,
 }
 
 impl CellStyle {
@@ -107,6 +127,7 @@ impl CellStyle {
         Self {
             ink,
             mark: Mark::None,
+            face: Face::empty(),
         }
     }
 
@@ -115,6 +136,16 @@ impl CellStyle {
         Self {
             ink: Ink::Text,
             mark,
+            face: Face::empty(),
+        }
+    }
+
+    /// Ordinary text drawn in `face`.
+    pub const fn faced(face: Face) -> Self {
+        Self {
+            ink: Ink::Text,
+            mark: Mark::None,
+            face,
         }
     }
 }

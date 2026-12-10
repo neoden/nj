@@ -8,7 +8,10 @@ anyhow = "1.0.104"
 bitflags = "2.13.1"
 crossterm = { version = "0.29.0", features = ["osc52"] }
 imara-diff = { version = "0.2.0", default-features = false }
-ropey = { version = "2.0.0-beta.1", default-features = false, features = ["simd", "metric_lines_lf"] }
+# The preview reads markdown with it. Without the default features: they
+# are the HTML output and the command-line tool.
+pulldown-cmark = { version = "0.13", default-features = false }
+ropey ={ version = "2.0.0-beta.1", default-features = false, features = ["simd", "metric_lines_lf"] }
 rustix = { version = "1.1.4", features = ["stdio", "process", "time"] }
 # Already in the tree through crossterm; the sandbox binary uses it to leave
 # cleanly on Ctrl+C.

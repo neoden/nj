@@ -65,5 +65,10 @@ pub const CURRENT_LINE: Rgb = Rgb(0x1f, 0x25, 0x30);
 /// above the current line, and a selection on it was hard to see.
 pub const SELECTION: Rgb = Rgb(0x29, 0x37, 0x50);
 
+/// Code on the page of the preview: inside a line of prose, and in a block
+/// where no language colours it. The string's green, which is what the
+/// editor gives the same code in the source of the document.
+pub const CODE: Rgb = STRING;
+
 pub const ADDED: Rgb = Rgb(0xa3, 0xb8, 0x84);
 pub const DELETED: Rgb = Rgb(0xc4, 0x7b, 0x6e);

@@ -13,8 +13,8 @@
 //! end
 //! ```
 //!
-//! A row has up to three lines, one per layer: `text` as it reads, `mark`
-//! and `ink` with a letter per column. Row numbers are aligned to the
+//! A row has up to four lines, one per layer: `text` as it reads, `mark`,
+//! `ink` and `face` with a letter per column. Row numbers are aligned to the
 //! right and labels padded, so `|` is one column: what stands before the
 //! number is alignment, what follows `|` is cells. Trailing spaces are cut,
 //! the width being in the header, and a layer with nothing in it, or a row
@@ -22,10 +22,17 @@
 //!
 //! Mark letters: `-` current line, `~` selected, `=` a search hit, `^` a
 //! caret. Ink letters: `k` keyword, `s` string, `c` comment, `t` type,
-//! `f` function, `n` constant, `b` builtin, `l` label. A letter is for
+//! `f` function, `n` constant, `b` builtin, `l` label, `` ` `` code on the
+//! page of the preview that no language colours. A letter is for
 //! what the text alone does not tell: the editor's own furniture — the
 //! line numbers, the rules, the status bar — is told by where it is and
 //! what it says, and gets none.
+//!
+//! Face letters: `b` bold, `i` italic, `s` struck through, `u` underlined.
+//! A cell with several faces gets one character for all of them: the sum
+//! of bold 1, italic 2, struck through 4 and underlined 8, as a hex digit
+//! in upper case. `3` is bold and italic, `9` bold and underlined, `A`
+//! italic and underlined.
 //!
 //! A frame, as a scenario's `---` writes it: the rows that differ, in
 //! their text or in one layer, from the last frame taken in that layer,
@@ -47,14 +54,15 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result, bail};
 
 use crate::canvas::grid::{Cell, Grid};
-use crate::canvas::style::{Ink, Mark};
+use crate::canvas::style::{Face, Ink, Mark};
 
 /// What a snapshot shows under the text: a scenario's `---` shows the
-/// marks, its `---ink` the inks.
+/// marks, its `---ink` the inks, its `---face` the faces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     Marks,
     Inks,
+    Faces,
 }
 
 /// The `match`es are exhaustive on purpose: a mark or ink added later has
@@ -83,6 +91,26 @@ fn ink_letter(ink: Ink) -> char {
         Ink::Module => 'm',
         Ink::Added => '+',
         Ink::Deleted => '-',
+        Ink::Code => '`',
+    }
+}
+
+/// One face has a letter. Several together are the hex digit of their
+/// bits, in upper case so that it is not taken for a letter of one face.
+fn face_letter(face: Face) -> char {
+    const BOLD: u8 = Face::BOLD.bits();
+    const ITALIC: u8 = Face::ITALIC.bits();
+    const STRIKE: u8 = Face::STRIKE.bits();
+    const UNDERLINE: u8 = Face::UNDERLINE.bits();
+    match face.bits() {
+        0 => ' ',
+        BOLD => 'b',
+        ITALIC => 'i',
+        STRIKE => 's',
+        UNDERLINE => 'u',
+        several => char::from_digit(several.into(), 16)
+            .expect("four faces are four bits")
+            .to_ascii_uppercase(),
     }
 }
 
@@ -115,6 +143,7 @@ struct Row {
     text: String,
     marks: String,
     inks: String,
+    faces: String,
 }
 
 /// The screen as text, every row and every layer.
@@ -132,6 +161,7 @@ impl Screen {
                 text: trimmed(grid.row_text(y)),
                 marks: letters(grid, y, |cell| mark_letter(cell.style.mark)),
                 inks: letters(grid, y, |cell| ink_letter(cell.style.ink)),
+                faces: letters(grid, y, |cell| face_letter(cell.style.face)),
             })
             .collect();
         Self {
@@ -150,6 +180,7 @@ impl Screen {
                 ("text", &row.text),
                 ("mark", &row.marks),
                 ("ink", &row.inks),
+                ("face", &row.faces),
             ] {
                 if !line.is_empty() {
                     writeln!(out, "{y:>digits$} {label:<4}|{line}").expect("writing to a string");
@@ -193,6 +224,7 @@ impl Screen {
                 "text" => row.text = content.to_owned(),
                 "mark" => row.marks = content.to_owned(),
                 "ink" => row.inks = content.to_owned(),
+                "face" => row.faces = content.to_owned(),
                 other => bail!("unknown layer {other:?}"),
             }
         }
@@ -203,6 +235,7 @@ impl Screen {
         match layer {
             Layer::Marks => &self.rows[y].marks,
             Layer::Inks => &self.rows[y].inks,
+            Layer::Faces => &self.rows[y].faces,
         }
     }
 }
@@ -213,6 +246,7 @@ impl Screen {
 pub struct Frames {
     marks: Option<Screen>,
     inks: Option<Screen>,
+    faces: Option<Screen>,
 }
 
 impl Frames {
@@ -222,6 +256,7 @@ impl Frames {
         let previous = match layer {
             Layer::Marks => &mut self.marks,
             Layer::Inks => &mut self.inks,
+            Layer::Faces => &mut self.faces,
         };
         let frame = match frame(&screen, previous.as_ref(), layer) {
             text if text.is_empty() => "same\n".to_owned(),
@@ -284,6 +319,7 @@ mod tests {
         CellStyle {
             ink: Ink::Keyword,
             mark: Mark::CurrentLine,
+            ..CellStyle::default()
         }
     }
 
@@ -292,6 +328,7 @@ mod tests {
         let gutter = CellStyle {
             ink: Ink::Gutter,
             mark: Mark::CurrentLine,
+            ..CellStyle::default()
         };
         grid.put_str(0, 0, "1 ", gutter);
         grid.put_str(2, 0, "ab", keyword_on_current_line());
@@ -309,6 +346,7 @@ mod tests {
         let gutter = CellStyle {
             ink: Ink::Gutter,
             mark: Mark::CurrentLine,
+            ..CellStyle::default()
         };
         grid.put_str(0, 0, "1 ", gutter);
         grid.put_str(2, 0, "ab", keyword_on_current_line());
@@ -429,5 +467,29 @@ mod tests {
                 .starts_with("0|1 abc\n |  kk\n")
         );
         assert_eq!(frames.take(screen, Layer::Inks), "same\n");
+    }
+
+    /// One face is its letter; several are one hex digit. The layer goes
+    /// over the socket and comes back as it was.
+    #[test]
+    fn faces_are_a_layer_of_their_own() {
+        let mut grid = Grid::new(8, 1);
+        grid.put_str(0, 0, "b", CellStyle::faced(Face::BOLD));
+        grid.put_str(1, 0, "i", CellStyle::faced(Face::ITALIC));
+        grid.put_str(2, 0, "s", CellStyle::faced(Face::STRIKE));
+        grid.put_str(3, 0, "u", CellStyle::faced(Face::UNDERLINE));
+        grid.put_str(4, 0, "x", CellStyle::faced(Face::BOLD | Face::ITALIC));
+        grid.put_str(5, 0, "y", CellStyle::faced(Face::ITALIC | Face::UNDERLINE));
+        grid.put_str(6, 0, "z", CellStyle::default());
+
+        let screen = Screen::of(&grid);
+        assert_eq!(
+            screen.write(),
+            "screen 8 1\n0 text|bisuxyz\n0 face|bisu3A\nend\n"
+        );
+        assert_eq!(Screen::read(&screen.write()).unwrap(), screen);
+        assert_eq!(frame(&screen, None, Layer::Faces), "0|bisuxyz\n |bisu3A\n");
+        // The marks of the same screen show no letters at all.
+        assert_eq!(frame(&screen, None, Layer::Marks), "0|bisuxyz\n");
     }
 }

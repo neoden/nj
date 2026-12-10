@@ -2,13 +2,16 @@
 //! holds in, and the command it means.
 //!
 //! A context names a component that takes commands from the keyboard —
-//! a panel, the editor, the application itself — sometimes in a state of
-//! its own: the editor while a search is going on. At any moment each
-//! context is active or it is not. A key means the command of the first
-//! binding for it whose context is active, and the command goes to the
-//! component that context names. So who gets a key is said in one place,
-//! the context of its row, and the rows go from the topmost component
-//! down: panels, the editor, the application.
+//! a panel, the editor, the preview, the application itself — sometimes in
+//! a state of its own: the editor while a search is going on. At any moment
+//! each context is active or it is not. A key means the command of the
+//! first binding for it whose context is active, and the command goes to
+//! the component that context names. So who gets a key is said in one
+//! place, the context of its row, and the rows go from the topmost
+//! component down: panels, the editor, the preview, the application.
+//!
+//! The editor and the preview are never active together: while the page
+//! of the preview is shown, the editor's contexts are not active.
 //!
 //! A context takes the commands of its own component and no others: a
 //! row that binds a key in a panel to a command of the editor's does not
@@ -20,12 +23,13 @@
 use std::sync::LazyLock;
 
 use super::App;
-use super::command::{Command, File, PanelCommand, ProgramCommand, TextInput};
+use super::command::{Command, File, PanelCommand, ProgramCommand, ReaderCommand, TextInput};
 use super::dialogue::After;
 use super::key::{Key, KeyCode, Keystroke, Mods};
 use super::panel::Panel;
 use super::panel::picker;
 use crate::editor::{Command as Edit, Context as EditorContext};
+use crate::preview::reader::Scroll;
 use crate::text::movement::{Direction, Motion};
 
 /// What a binding is written with for its context: which component the
@@ -53,6 +57,10 @@ enum InPanel {
 /// The context of the editor, whatever it is in the middle of.
 #[derive(Debug, Clone, Copy)]
 struct Text;
+
+/// The context of the preview: its page is shown in place of the text.
+#[derive(Debug, Clone, Copy)]
+struct Preview;
 
 /// The context of the application itself, whatever else is going on.
 #[derive(Debug, Clone, Copy)]
@@ -85,6 +93,14 @@ impl Scope for EditorContext {
     }
 }
 
+impl Scope for Preview {
+    type Command = ReaderCommand;
+
+    fn context(self) -> Context {
+        Context::Reader
+    }
+}
+
 impl Scope for Program {
     type Command = ProgramCommand;
 
@@ -99,6 +115,7 @@ enum Context {
     Panel(InPanel),
     /// The editor, in the middle of all of these; of none, always.
     Editor(EditorContext),
+    Reader,
     Program,
 }
 
@@ -111,7 +128,11 @@ impl Context {
             Context::Panel(InPanel::Fields) => matches!(app.panel(), Some(Panel::Fields(_))),
             Context::Panel(InPanel::Picker) => matches!(app.panel(), Some(Panel::Picker(_))),
             Context::Panel(InPanel::Field) => app.panel().is_some_and(Panel::has_field),
-            Context::Editor(context) => app.editor_context().contains(context),
+            // The editor takes no keys while the page is shown over it.
+            Context::Editor(context) => {
+                app.reader().is_none() && app.editor_context().contains(context)
+            }
+            Context::Reader => app.reader().is_some(),
             Context::Program => true,
         }
     }
@@ -157,6 +178,19 @@ pub fn key_for(command: &Command) -> Option<Key> {
         .map(|binding| binding.key)
 }
 
+/// Whether a command can be carried out right now: the component it is of
+/// is active. The palette lists the commands this holds for, so it offers
+/// what a key could reach and nothing else.
+pub fn available(command: &Command, app: &App) -> bool {
+    let context = match command {
+        Command::Editor(_) => Text.context(),
+        Command::Panel(_) => InPanel::Any.context(),
+        Command::Reader(_) => Preview.context(),
+        Command::Program(_) => Program.context(),
+    };
+    context.active(app)
+}
+
 /// The command a keystroke means right now. A key nothing is bound to
 /// types its text where text is taken, or answers an open question.
 pub fn resolve(stroke: Keystroke, app: &App) -> Option<Command> {
@@ -185,13 +219,15 @@ pub fn resolve(stroke: Keystroke, app: &App) -> Option<Command> {
 
 /// The command that types `text`: into the field of the open panel, or
 /// into the editor when no panel is open. A panel without a field takes
-/// no text, and being modal lets none through.
+/// no text, and being modal lets none through. The page of the preview
+/// takes no text either.
 pub fn typed(text: String, app: &App) -> Option<Command> {
     match app.panel() {
         Some(panel) if panel.has_field() => {
             Some(PanelCommand::Input(TextInput::Insert(text)).into())
         }
         Some(_) => None,
+        None if app.reader().is_some() => None,
         None => Some(Edit::Type(text).into()),
     }
 }
@@ -395,7 +431,31 @@ static KEYMAP: LazyLock<Vec<Binding>> = LazyLock::new(|| {
         bind(PageUp, SHIFT, Text, extending(Page(Backward))),
         bind(PageDown, NONE, Text, moving(Page(Forward))),
         bind(PageDown, SHIFT, Text, extending(Page(Forward))),
+        // The preview. A key with no row here goes on to the application's
+        // rows.
+        bind(Up, NONE, Preview, ReaderCommand::Scroll(Scroll::Rows(-1))),
+        bind(Down, NONE, Preview, ReaderCommand::Scroll(Scroll::Rows(1))),
+        bind(
+            PageUp,
+            NONE,
+            Preview,
+            ReaderCommand::Scroll(Scroll::Screens(-1)),
+        ),
+        bind(
+            PageDown,
+            NONE,
+            Preview,
+            ReaderCommand::Scroll(Scroll::Screens(1)),
+        ),
+        bind(Home, NONE, Preview, ReaderCommand::Scroll(Scroll::Start)),
+        bind(End, NONE, Preview, ReaderCommand::Scroll(Scroll::End)),
+        // The same with Ctrl, as the edges of the document are reached in
+        // the text.
+        bind(Home, CTRL, Preview, ReaderCommand::Scroll(Scroll::Start)),
+        bind(End, CTRL, Preview, ReaderCommand::Scroll(Scroll::End)),
+        bind(Esc, NONE, Preview, ReaderCommand::Close),
         // The application.
+        bind(Char('v'), ALT, Program, ProgramCommand::Preview),
         bind(Char('q'), CTRL, Program, ProgramCommand::Quit),
         bind(Char('q'), CTRL_SHIFT, Program, ProgramCommand::Abort),
         bind(Char('s'), CTRL, Program, ProgramCommand::File(File::Save)),
@@ -486,7 +546,8 @@ mod tests {
         let order = |context| match context {
             Context::Panel(_) => 0,
             Context::Editor(_) => 1,
-            Context::Program => 2,
+            Context::Reader => 2,
+            Context::Program => 3,
         };
         let components: Vec<_> = KEYMAP
             .iter()

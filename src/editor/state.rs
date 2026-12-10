@@ -284,6 +284,17 @@ impl Editor {
             .then(|| self.row(buffer, self.top_line, self.top_index))
     }
 
+    /// The byte of the text that the first row on screen starts at, or the
+    /// end of the text when the document ends above the screen. For the
+    /// preview, which opens its page at the place the text was scrolled to.
+    pub fn top_offset(&self, buffer: &Buffer) -> usize {
+        let text = buffer.text();
+        match self.top(buffer) {
+            Some(row) => layout::offset_at(text, row.line, row.start_column, buffer.tab_width()),
+            None => text.len(),
+        }
+    }
+
     fn set_top(&mut self, row: Row) {
         self.top_line = row.line;
         self.top_index = row.index;

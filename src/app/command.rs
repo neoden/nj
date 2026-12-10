@@ -2,9 +2,9 @@
 //! produces them, the palette lists them, a socket's keys become them; the
 //! application executes them and nothing else reaches it.
 //!
-//! There are three lists, one for each component that takes commands: the
-//! editor's own, which is carried here as it is; the open panel's; and
-//! the application's. `Command` is one of any of them. A key bound to a
+//! There are four lists, one for each component that takes commands: the
+//! editor's own, which is carried here as it is; the open panel's; the
+//! preview's; and the application's. `Command` is one of any of them. A key bound to a
 //! command is bound in a context of that command's component: see
 //! `keymap`. Nothing here borrows: a command is plain data that can be
 //! stored, sent and later parsed from a configuration file.
@@ -14,15 +14,23 @@ use std::path::PathBuf;
 use super::dialogue::After;
 use crate::editor::Command as EditorCommand;
 use crate::editor::select::ClickKind;
+use crate::preview::reader::Scroll;
 use crate::text::movement::{Direction, Motion};
 
-/// A command of one of the three components.
+/// A command of one of the four components.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Handed on as it is: the application does not look inside.
     Editor(EditorCommand),
     Panel(PanelCommand),
+    Reader(ReaderCommand),
     Program(ProgramCommand),
+}
+
+impl From<ReaderCommand> for Command {
+    fn from(command: ReaderCommand) -> Self {
+        Command::Reader(command)
+    }
 }
 
 impl From<EditorCommand> for Command {
@@ -56,13 +64,17 @@ pub enum ProgramCommand {
     Palette,
     /// Opens the list of languages to pick the buffer's from.
     PickLanguage,
+    /// Shows the buffer as a page in place of its text, or takes the page
+    /// away if it is shown.
+    Preview,
     Quit,
     /// Leaves with a failure code and writes nothing, so that whatever is
     /// waiting on the editor — a commit, a pipeline — does not go on.
     Abort,
 
-    /// The left button going down, in screen cells. In the text it is the
-    /// editor's, and closes whatever panel was open.
+    /// The left button going down while the text is shown, in screen
+    /// cells. In the text it is the editor's, and closes whatever panel
+    /// was open.
     Click {
         row: usize,
         column: usize,
@@ -114,6 +126,20 @@ pub enum PanelCommand {
     MoveChoice(isize),
 }
 
+/// What the preview does while its page is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReaderCommand {
+    /// Takes the page away. The text is shown again as it was.
+    Close,
+    /// The left button going down while the page is shown, in screen
+    /// cells.
+    Click {
+        row: usize,
+        column: usize,
+    },
+    Scroll(Scroll),
+}
+
 /// What the keyboard does to the text of a one-line field of a panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextInput {
@@ -123,9 +149,10 @@ pub enum TextInput {
     SelectAll,
 }
 
-/// What the palette lists: every command worth asking for by name.
+/// What the palette can list: every command worth asking for by name.
 /// Movement is not — nobody opens a palette to go left — and neither is
-/// anything that only makes sense inside a panel.
+/// anything that only makes sense inside a panel. The palette shows the
+/// ones whose component is active when it opens.
 pub fn palette() -> Vec<(&'static str, Command)> {
     use Direction::{Backward, Forward};
     use EditorCommand as Edit;

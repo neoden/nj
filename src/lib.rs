@@ -25,5 +25,6 @@ pub mod buffer;
 pub mod canvas;
 pub mod editor;
 pub mod form;
+pub mod preview;
 pub mod term;
 pub mod text;

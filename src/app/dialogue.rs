@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use super::command::{self, Command, File, ProgramCommand};
+use super::command::{Command, File, ProgramCommand};
 use super::keymap;
 use crate::buffer::language;
 use crate::form::{Choice, FieldSpec, Form, Item, Layout};
@@ -30,8 +30,9 @@ pub enum Dialogue {
     Changed { saving: Option<After> },
     /// Saving under a name that a file already has.
     Exists { path: PathBuf, after: After },
-    /// Picking a command from the palette.
-    Palette,
+    /// Picking a command from the palette. These are the commands it
+    /// offers, by name: the ones that could be carried out when it opened.
+    Palette(Vec<(&'static str, Command)>),
     /// Picking the buffer's language from the list of them.
     Language,
 }
@@ -91,7 +92,7 @@ impl Dialogue {
             Dialogue::Unsaved(_) => self.question("Unsaved changes"),
             Dialogue::Changed { .. } => self.question("File changed on disk"),
             Dialogue::Exists { .. } => self.question("File exists"),
-            Dialogue::Palette | Dialogue::Language => Form::List {
+            Dialogue::Palette(_) | Dialogue::Language => Form::List {
                 items: self
                     .items()
                     .into_iter()
@@ -106,14 +107,12 @@ impl Dialogue {
     /// carry the choice out. A conversation that shows no list has none.
     fn items(&self) -> Vec<(String, String, Answer)> {
         match self {
-            // Every command worth asking for by name, with the key it is
-            // bound to beside it.
-            Dialogue::Palette => command::palette()
-                .into_iter()
+            // Each command with the key it is bound to beside it.
+            Dialogue::Palette(commands) => commands
+                .iter()
                 .map(|(name, command)| {
-                    let key =
-                        keymap::key_for(&command).map_or(String::new(), |key| key.to_string());
-                    (name.to_owned(), key, Answer::Run(command))
+                    let key = keymap::key_for(command).map_or(String::new(), |key| key.to_string());
+                    ((*name).to_owned(), key, Answer::Run(command.clone()))
                 })
                 .collect(),
             // Every language, and plain text. Picking one is the command
@@ -162,7 +161,7 @@ impl Dialogue {
     /// apart. A conversation waiting for something typed has none.
     fn choices(&self) -> Vec<(char, &'static str, Answer)> {
         match self {
-            Dialogue::Open | Dialogue::Name { .. } | Dialogue::Palette | Dialogue::Language => {
+            Dialogue::Open | Dialogue::Name { .. } | Dialogue::Palette(_) | Dialogue::Language => {
                 Vec::new()
             }
 
