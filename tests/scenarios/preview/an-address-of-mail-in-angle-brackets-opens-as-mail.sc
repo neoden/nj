@@ -9,9 +9,10 @@ key Tab
 type "a"
 
 --- the address on the bar is one of mail
-0|  write to a@b.example
+0|
+1|  write to a@b.example
  |           ~~~~~~~~~~~
-1-2|
+2|
 3| mailto:a@b.example … · Markdown · 2 lines · 100%
 
 key Enter

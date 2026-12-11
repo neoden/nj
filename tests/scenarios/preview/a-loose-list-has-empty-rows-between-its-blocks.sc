@@ -9,15 +9,16 @@ size 30 12
 key Alt+V
 
 --- the page
- 0|  • first item
- 1|
- 2|    its second paragraph
- 3|
- 4|  • second item
- 5|
- 6|  ▌ • quoted
- 7|  ▌
- 8|  ▌ • list
- 9-10|
+ 0|
+ 1|  • first item
+ 2|
+ 3|    its second paragraph
+ 4|
+ 5|  • second item
+ 6|
+ 7|  ▌ • quoted
+ 8|  ▌
+ 9|  ▌ • list
+10|
 11| Preview …n · 10 lines · 100%
 

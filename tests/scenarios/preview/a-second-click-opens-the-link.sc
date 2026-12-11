@@ -8,29 +8,30 @@
 %start a.md
 size 60 4
 key Alt+V
-click 3 0
+click 3 1
 ?opened
 
 --- one click: selected, not opened
-0|  web and mail and ref
+0|
+1|  web and mail and ref
  |  ~~~
-1-2|
+2|
 3| https://example.com/page  a.md · Markdown · 4 lines · 100%
 
-click 3 0
+click 3 1
 ?opened "https://example.com/page"
 
-click 11 0
+click 11 1
 ?opened "https://example.com/page"
 
 --- a click on another link selects it and opens nothing
-0|  web and mail and ref
+1|  web and mail and ref
  |          ~~~~
 3| mailto:me@example.com     a.md · Markdown · 4 lines · 100%
 
-click 11 0
+click 11 1
 ?opened "mailto:me@example.com"
 
-click 20 0
-click 20 0
+click 20 1
+click 20 1
 ?opened "http://example.org"

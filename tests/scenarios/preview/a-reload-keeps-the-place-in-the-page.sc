@@ -14,14 +14,14 @@ key Down
 key Down
 
 --- the top is the fourth paragraph
-0|  four
-1|
-2|  five
-3|
-4|  six
-5|
-6|  seven
-7|
+0|
+1|  four
+2|
+3|  five
+4|
+5|  six
+6|
+7|  seven
 8| Preview   a.md · Markdown · 28 lines · 24%
 
 %file a.md "new\n\nnewer\n\none\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n\nseven\n\neight\n\nnine\n\nten\n\neleven\n\ntwelve\n\nthirteen\n\nfourteen\n"
@@ -34,9 +34,9 @@ type "r"
 key Home
 
 --- the new paragraphs are above
-0|  new
-2|  newer
-4|  one
-6|  two
+1|  new
+3|  newer
+5|  one
+7|  two
 8| Reloaded from disk …rkdown · 32 lines · 0%
 

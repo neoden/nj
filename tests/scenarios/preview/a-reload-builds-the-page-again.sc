@@ -9,8 +9,8 @@ key Alt+V
 wait
 
 --- the question over the page, the page still ours
-0|  ours
-1|
+0|
+1|  ours
 2|────────────────────────────────────────
 3| File changed on disk
 4|   r     Reload
@@ -21,7 +21,7 @@ wait
 type "r"
 
 --- the page of the new text
-0|  theirs now
+1|  theirs now
 2-6|
 7| Reloaded from disk …n · 1 lines · 100%
 
@@ -30,5 +30,6 @@ key Esc
 --- the text under it was reloaded too
 0|1 theirs *now*
  |--^-------------------------------------
+1|
 7|        a.md · Markdown · 1 lines · 1:1
 

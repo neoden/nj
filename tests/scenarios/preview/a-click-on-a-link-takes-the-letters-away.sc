@@ -7,18 +7,19 @@
 size 50 4
 key Alt+V
 key Tab
-click 14 1
+click 14 2
 
 --- a click on no link: the letters stay
-0| Aone andBtwo
+0|
+1| Aone andBtwo
  | #       #
-1-2|
+2|
 3| Pick a link     a.md · Markdown · 2 lines · 100%
 
-click 12 0
+click 12 1
 
 --- a click on the second: selected, the letters gone
-0|  one and two
+1|  one and two
  |          ~~~
 3| http://two.example … · Markdown · 2 lines · 100%
 

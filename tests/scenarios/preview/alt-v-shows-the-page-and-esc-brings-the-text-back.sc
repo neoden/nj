@@ -4,7 +4,7 @@
 
 %file a.md "# Title\n\nOne *two* three\nfour five six seven eight nine ten eleven.\n\n- item\n"
 %start a.md
-size 30 8
+size 30 9
 key Down
 key Down
 key Shift+Right
@@ -20,19 +20,21 @@ key Shift+Right
 4|5
 5|6 - item
 6|7
-7| … · Markdown · 7 lines · 3:4
+7|
+8| … · Markdown · 7 lines · 3:4
 
 key Alt+V
 
 --- the page
-0|  TITLE
-1|
-2|  One two three four five
-3|  six seven eight nine ten
-4|  eleven.
-5|
-6|  • item
-7| Preview …wn · 7 lines · 100%
+0|
+1|  TITLE
+2|
+3|  One two three four five
+4|  six seven eight nine ten
+5|  eleven.
+6|
+7|  • item
+8| Preview …wn · 7 lines · 100%
 
 key Esc
 
@@ -45,7 +47,8 @@ key Esc
 4|5
 5|6 - item
 6|7
-7| … · Markdown · 7 lines · 3:4
+7|
+8| … · Markdown · 7 lines · 3:4
 
 key Alt+V
 key Alt+V

@@ -22,7 +22,8 @@ key Ctrl+Z
 key Alt+V
 
 --- its page
-0|  three four
+0|
+1|  three four
 5| Preview …d · Markdown · 1 lines · 100%
 
 key Ctrl+Shift+P
@@ -34,5 +35,6 @@ key Enter
 --- another language: the text again
 0|1 three *four*
  |--^-------------------------------------
+1|
 5|            b.md · Text · 1 lines · 1:1
 

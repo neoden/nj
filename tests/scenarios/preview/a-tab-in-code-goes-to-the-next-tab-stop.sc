@@ -13,34 +13,36 @@ wait
 key Alt+V
 
 --- the page
- 0|  fn a() {
- 1|      let x = 1;
- 2|      if x > 0 {
- 3|          return;
- 4|      }
- 5|  }
- 6|
- 7|  ▌ <details>
- 8|  ▌ hidden
- 9|  ▌ </details>
-10-11|
+ 0|
+ 1|  fn a() {
+ 2|      let x = 1;
+ 3|      if x > 0 {
+ 4|          return;
+ 5|      }
+ 6|  }
+ 7|
+ 8|  ▌ <details>
+ 9|  ▌ hidden
+10|  ▌ </details>
+11|
 12| Preview … · Markdown · 13 lines · 100%
 
 ---ink the colours
- 0|  fn a() {
+ 0|
+ 1|  fn a() {
   |  kk f
- 1|      let x = 1;
+ 2|      let x = 1;
   |      kkk     n
- 2|      if x > 0 {
+ 3|      if x > 0 {
   |      kk     n
- 3|          return;
+ 4|          return;
   |          kkkkkk
- 4|      }
- 5|  }
- 6|
- 7|  ▌ <details>
- 8|  ▌ hidden
- 9|  ▌ </details>
-10-11|
+ 5|      }
+ 6|  }
+ 7|
+ 8|  ▌ <details>
+ 9|  ▌ hidden
+10|  ▌ </details>
+11|
 12| Preview … · Markdown · 13 lines · 100%
 

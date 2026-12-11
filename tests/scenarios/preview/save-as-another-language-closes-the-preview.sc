@@ -13,8 +13,9 @@ key Enter
 ?file b.md "one *two*"
 
 --- another Markdown name: the page stays
-0|  one two
-1-4|
+0|
+1|  one two
+2-4|
 5| Preview         b.md · Markdown · 1 lines · 100%
 
 key Ctrl+Shift+S
@@ -26,5 +27,6 @@ key Enter
 --- a name of plain text: the text again
 0|1 one *two*
  |--^-----------------------------------------------
+1|
 5|                     b.txt · Text · 1 lines · 1:1
 

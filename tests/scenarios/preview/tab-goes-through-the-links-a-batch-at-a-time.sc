@@ -11,24 +11,25 @@ key Alt+V
 key Tab
 
 --- the first 26 links have the letters
-0| Al01Bl02Cl03Dl04El05Fl06Gl07Hl08Il09Jl10Kl11Ll12Ml13Nl14Ol15
+0|
+1| Al01Bl02Cl03Dl04El05Fl06Gl07Hl08Il09Jl10Kl11Ll12Ml13Nl14Ol15
  | #   #   #   #   #   #   #   #   #   #   #   #   #   #   #
-1| Pl16Ql17Rl18Sl19Tl20Ul21Vl22Wl23Xl24Yl25Zl26 l27 l28 l29 l30
+2| Pl16Ql17Rl18Sl19Tl20Ul21Vl22Wl23Xl24Yl25Zl26 l27 l28 l29 l30
  | #   #   #   #   #   #   #   #   #   #   #
-2-4|
+3-4|
 5| Pick a link                   a.md · Markdown · 2 lines · 100%
 
 key Tab
 
 --- the next four have them
-0|  l01 l02 l03 l04 l05 l06 l07 l08 l09 l10 l11 l12 l13 l14 l15
-1|  l16 l17 l18 l19 l20 l21 l22 l23 l24 l25 l26Al27Bl28Cl29Dl30
+1|  l01 l02 l03 l04 l05 l06 l07 l08 l09 l10 l11 l12 l13 l14 l15
+2|  l16 l17 l18 l19 l20 l21 l22 l23 l24 l25 l26Al27Bl28Cl29Dl30
  |                                             #   #   #   #
 
 type "b"
 
 --- `b` is now the 28th link
-1|  l16 l17 l18 l19 l20 l21 l22 l23 l24 l25 l26 l27 l28 l29 l30
+2|  l16 l17 l18 l19 l20 l21 l22 l23 l24 l25 l26 l27 l28 l29 l30
  |                                                  ~~~
 5| http://x/28                   a.md · Markdown · 2 lines · 100%
 

@@ -11,29 +11,29 @@ size 40 10
 key Alt+V
 
 --- the page
-0|  before
-1|
-2|   Name  │ Meaning
-3|  ───────┼─────────
-4|   short │ a cell
-5|   code  │ link
-6|
-7|  after
-8|
+0|
+1|  before
+2|
+3|   Name  │ Meaning
+4|  ───────┼─────────
+5|   short │ a cell
+6|   code  │ link
+7|
+8|  after
 9| Preview …d · Markdown · 9 lines · 100%
 
 ---face the marks inside the cells
-0|  before
-1|
-2|   Name  │ Meaning
+0|
+1|  before
+2|
+3|   Name  │ Meaning
  |   bbbb    bbbbbbb
-3|  ───────┼─────────
-4|   short │ a cell
+4|  ───────┼─────────
+5|   short │ a cell
  |             iiii
-5|   code  │ link
+6|   code  │ link
  |           uuuu
-6|
-7|  after
-8|
+7|
+8|  after
 9| Preview …d · Markdown · 9 lines · 100%
 

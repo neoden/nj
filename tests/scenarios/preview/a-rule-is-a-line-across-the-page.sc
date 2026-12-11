@@ -4,18 +4,19 @@
 
 %file a.md "above\n\n---\n\nbelow\n\n> in a quote\n>\n> ***\n"
 %start a.md
-size 20 10
+size 20 11
 key Alt+V
 
 --- the page
-0|  above
-1|
-2|  ────────────────
-3|
-4|  below
-5|
-6|  ▌ in a quote
-7|  ▌
-8|  ▌ ──────────────
-9| Preview …es · 100%
+ 0|
+ 1|  above
+ 2|
+ 3|  ────────────────
+ 4|
+ 5|  below
+ 6|
+ 7|  ▌ in a quote
+ 8|  ▌
+ 9|  ▌ ──────────────
+10| Preview …es · 100%
 

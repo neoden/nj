@@ -118,6 +118,9 @@ pub enum Content {
     Rule(usize),
     /// One record of a table: its header, or one of the rows under it.
     Record(Record),
+    /// Empty rows after the last unit, so that the last screen shows the
+    /// document has ended. The number is the length of the source.
+    End(usize),
 }
 
 impl Unit {
@@ -127,7 +130,7 @@ impl Unit {
         match &self.content {
             Content::Text(pieces) => pieces.first().map_or(0, |piece| piece.source.start),
             Content::Line(piece) => piece.source.start,
-            Content::Rule(start) => *start,
+            Content::Rule(start) | Content::End(start) => *start,
             Content::Record(record) => record.start,
         }
     }
@@ -139,7 +142,7 @@ impl Unit {
         match &self.content {
             Content::Text(pieces) => last(pieces).unwrap_or_else(|| self.start()),
             Content::Line(piece) => piece.source.end,
-            Content::Rule(start) => *start,
+            Content::Rule(start) | Content::End(start) => *start,
             Content::Record(record) => record
                 .cells
                 .iter()

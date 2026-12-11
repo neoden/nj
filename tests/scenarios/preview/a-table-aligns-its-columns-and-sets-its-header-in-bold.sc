@@ -9,19 +9,19 @@ size 40 6
 key Alt+V
 
 --- the columns
-0|   Left │ Middle │ Right
-1|  ──────┼────────┼───────
-2|   a    │   b    │     c
-3|   aaaa │  bbbb  │  cccc
-4|
+0|
+1|   Left │ Middle │ Right
+2|  ──────┼────────┼───────
+3|   a    │   b    │     c
+4|   aaaa │  bbbb  │  cccc
 5| Preview …d · Markdown · 5 lines · 100%
 
 ---face the header
-0|   Left │ Middle │ Right
+0|
+1|   Left │ Middle │ Right
  |   bbbb   bbbbbb   bbbbb
-1|  ──────┼────────┼───────
-2|   a    │   b    │     c
-3|   aaaa │  bbbb  │  cccc
-4|
+2|  ──────┼────────┼───────
+3|   a    │   b    │     c
+4|   aaaa │  bbbb  │  cccc
 5| Preview …d · Markdown · 5 lines · 100%
 

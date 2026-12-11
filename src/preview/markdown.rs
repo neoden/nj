@@ -718,6 +718,7 @@ mod tests {
                         .collect();
                     format!("| {} |@{}", cells.join(" | "), record.start)
                 }
+                Content::End(start) => format!("E @{start}"),
             })
             .collect()
     }
@@ -764,6 +765,7 @@ mod tests {
                     Content::Line(piece) => piece.text.clone(),
                     Content::Rule(_) => "---".to_owned(),
                     Content::Record(record) => format!("record {}", record.index),
+                    Content::End(_) => "end".to_owned(),
                 };
                 format!("{levels} {gap} {text}")
             })

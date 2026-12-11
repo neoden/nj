@@ -9,14 +9,15 @@ size 40 4
 key Alt+V
 
 --- the page
-0|  日本link and 日two
-1-2|
+0|
+1|  日本link and 日two
+2|
 3| Preview …d · Markdown · 2 lines · 100%
 
 key Tab
 
 --- the letters, each over the wide letter before its link
-0|  日A link and B two
+1|  日A link and B two
  |    ##         ##
 3| Pick a link …Markdown · 2 lines · 100%
 

@@ -14,22 +14,23 @@ type "a"
 key Tab
 
 --- a link selected, and the letters shown again
-0|  aAlink here
+0|
+1|  aAlink here
  |   #~~~~
-1-2|
+2|
 3| Pick a link     a.md · Markdown · 2 lines · 100%
 
 key Esc
 
 --- the letters go, the link stays selected
-0|  a link here
+1|  a link here
  |    ~~~~
 3| http://one.example … · Markdown · 2 lines · 100%
 
 key Esc
 
 --- the link is let go, the page stays
-0|  a link here
+1|  a link here
 3| Preview         a.md · Markdown · 2 lines · 100%
 
 key Esc
@@ -45,7 +46,7 @@ key Tab
 key Tab
 
 --- Tab twice: the letters shown and taken away
-0|  a link here
-1|
+0|
+1|  a link here
 3| Preview         a.md · Markdown · 2 lines · 100%
 

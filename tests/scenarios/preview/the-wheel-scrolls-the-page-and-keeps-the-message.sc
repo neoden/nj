@@ -11,26 +11,26 @@ wait
 type "r"
 
 --- reloaded, the message on the status bar
-0|  one
-1|
-2|  two
-3|
+0|
+1|  one
+2|
+3|  two
 4| Reloaded from disk …rkdown · 16 lines · 0%
 
 scroll down 4 2
 
 --- three rows down, the message still there
-0|
-1|  three
-2|
-3|  four
-4| Reloaded from disk …kdown · 16 lines · 28%
+0|  two
+1|
+2|  three
+3|
+4| Reloaded from disk …kdown · 16 lines · 13%
 
 scroll up 4 2
 key Down
 
 --- a key that scrolls keeps it too
-1|  two
-3|  three
-4| Reloaded from disk …kdown · 16 lines · 13%
+0|  one
+2|  two
+4| Reloaded from disk …rkdown · 16 lines · 0%
 

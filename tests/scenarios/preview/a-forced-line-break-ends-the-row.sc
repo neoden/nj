@@ -10,9 +10,9 @@ size 40 5
 key Alt+V
 
 --- three rows: the two forced breaks, and no others
-0|  one two
-1|  three
-2|  four five
-3|
+0|
+1|  one two
+2|  three
+3|  four five
 4| Preview …d · Markdown · 6 lines · 100%
 

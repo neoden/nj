@@ -7,7 +7,7 @@
 
 use super::layout::{self, Row, RowPiece};
 use super::look;
-use super::page::{Page, Roles, Unit};
+use super::page::{Content, Page, Roles, Unit};
 use crate::buffer::Buffer;
 use crate::buffer::syntax::Token;
 use crate::canvas::style::{CellStyle, Ink, Mark};
@@ -653,6 +653,11 @@ fn opening(page: &Page, buffer: &Buffer, top: usize) -> Position {
     let top = top.min(text.len());
     let line = text.line_of(top);
     let line_of = |byte: usize| text.line_of(byte.min(text.len()));
+    // The text from its first line is the page from its top, the empty
+    // row above the first unit included.
+    if line == 0 {
+        return Position::default();
+    }
     let first_row = |unit: &Unit| Position {
         start: unit.start(),
         nth: usize::from(unit.gap.is_some()),
@@ -686,7 +691,18 @@ fn first_with_start(starts: &[usize], start: usize) -> usize {
     starts.partition_point(|row| *row < start)
 }
 
+/// The page of the buffer's text, with an empty row above the first unit
+/// and the empty rows of its end after the last one.
 fn page_of(build: fn(&str) -> Page, buffer: &Buffer) -> Page {
     let text = buffer.text();
-    build(&text.substring(0..text.len()))
+    let mut page = build(&text.substring(0..text.len()));
+    if let Some(first) = page.units.first_mut() {
+        first.gap.get_or_insert(0);
+    }
+    page.units.push(Unit {
+        content: Content::End(page.end),
+        levels: Vec::new(),
+        gap: None,
+    });
+    page
 }

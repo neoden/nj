@@ -9,35 +9,35 @@ size 26 14
 key Alt+V
 
 --- the page
- 0|  before
- 1|
- 2|  • one two three four
- 3|    five six seven
- 4|  • second, with
- 5|    emphasis
- 6|    • nested one
- 7|    • nested two, long
- 8|      enough to wrap
- 9|  • last
-10|
-11|  after
-12|
+ 0|
+ 1|  before
+ 2|
+ 3|  • one two three four
+ 4|    five six seven
+ 5|  • second, with
+ 6|    emphasis
+ 7|    • nested one
+ 8|    • nested two, long
+ 9|      enough to wrap
+10|  • last
+11|
+12|  after
 13| Preview …10 lines · 100%
 
 ---face emphasis inside an item
- 0|  before
- 1|
- 2|  • one two three four
- 3|    five six seven
- 4|  • second, with
- 5|    emphasis
+ 0|
+ 1|  before
+ 2|
+ 3|  • one two three four
+ 4|    five six seven
+ 5|  • second, with
+ 6|    emphasis
   |    iiiiiiii
- 6|    • nested one
- 7|    • nested two, long
- 8|      enough to wrap
- 9|  • last
-10|
-11|  after
-12|
+ 7|    • nested one
+ 8|    • nested two, long
+ 9|      enough to wrap
+10|  • last
+11|
+12|  after
 13| Preview …10 lines · 100%
 

@@ -9,22 +9,22 @@ size 44 4
 key Alt+V
 
 --- the page: no backticks
-0|  run cargo test and then cargo build
-1|  again
-2|
+0|
+1|  run cargo test and then cargo build
+2|  again
 3| Preview   a.md · Markdown · 2 lines · 100%
 
 ---ink the code is told from the prose
-0|  run cargo test and then cargo build
+0|
+1|  run cargo test and then cargo build
  |      ``````````          ```````````
-1|  again
-2|
+2|  again
 3| Preview   a.md · Markdown · 2 lines · 100%
 
 ---face the second one is bold with the words around it
-0|  run cargo test and then cargo build
+0|
+1|  run cargo test and then cargo build
  |                     bbbbbbbbbbbbbbbb
-1|  again
-2|
+2|  again
 3| Preview   a.md · Markdown · 2 lines · 100%
 

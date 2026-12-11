@@ -10,7 +10,8 @@ key Ctrl+S
 ?file a.md "two one"
 
 --- saved, the page still shown
-0|  two one
-1-2|
+0|
+1|  two one
+2|
 3| Preview …wn · 1 lines · 100%
 

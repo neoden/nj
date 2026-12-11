@@ -9,10 +9,11 @@ size 26 7
 key Alt+V
 
 --- the page
-0|  [ ] not done, and long
-1|      enough to wrap
-2|  [x] done
-3|    • a plain item
-4-5|
+0|
+1|  [ ] not done, and long
+2|      enough to wrap
+3|  [x] done
+4|    • a plain item
+5|
 6| Preview … 4 lines · 100%
 

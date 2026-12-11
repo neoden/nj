@@ -13,14 +13,14 @@ key Alt+V
 key Tab
 
 --- a letter on every link
-0| Afirst andBsecond
+0|
+1| Afirst andBsecond
  | #         #
-1|
-2|  plain
-3|
-4| Cthird
+2|
+3|  plain
+4|
+5| Cthird
  | #
-5|
 6| Pick a link               a.md · Markdown · 6 lines · 100%
 
 type "z"
@@ -32,9 +32,9 @@ type "b"
 ?opened
 
 --- the second link is selected, the letters are gone, nothing is opened
-0|  first and second
+1|  first and second
  |            ~~~~~~
-4|  third
+5|  third
 6| http://two.example        a.md · Markdown · 6 lines · 100%
 
 key Enter
@@ -44,7 +44,7 @@ key Tab
 type "ф"
 
 --- the key of `a`, in a Cyrillic layout: the first link
-0|  first and second
+1|  first and second
  |  ~~~~~
 6| http://one.example        a.md · Markdown · 6 lines · 100%
 

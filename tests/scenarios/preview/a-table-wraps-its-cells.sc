@@ -11,31 +11,33 @@ size 26 16
 key Alt+V
 
 --- narrow: the second column is wrapped
- 0|   N │ Text
- 1|  ───┼──────────────────
- 2|   1 │ one two three
- 3|     │ four five six
- 4|     │ seven
- 5|  ───┼──────────────────
- 6|   2 │ short
- 7|
- 8|  ▌  a │ b
- 9|  ▌ ───┼───
-10|  ▌  c │ d
-11-14|
+ 0|
+ 1|   N │ Text
+ 2|  ───┼──────────────────
+ 3|   1 │ one two three
+ 4|     │ four five six
+ 5|     │ seven
+ 6|  ───┼──────────────────
+ 7|   2 │ short
+ 8|
+ 9|  ▌  a │ b
+10|  ▌ ───┼───
+11|  ▌  c │ d
+12-14|
 15| Preview … 9 lines · 100%
 
 size 60 16
 
 --- wide: everything on one row
- 0|   N │ Text
- 1|  ───┼───────────────────────────────────
- 2|   1 │ one two three four five six seven
- 3|   2 │ short
- 4|
- 5|  ▌  a │ b
- 6|  ▌ ───┼───
- 7|  ▌  c │ d
- 8-14|
+ 0|
+ 1|   N │ Text
+ 2|  ───┼───────────────────────────────────
+ 3|   1 │ one two three four five six seven
+ 4|   2 │ short
+ 5|
+ 6|  ▌  a │ b
+ 7|  ▌ ───┼───
+ 8|  ▌  c │ d
+ 9-14|
 15| Preview                   a.md · Markdown · 9 lines · 100%
 

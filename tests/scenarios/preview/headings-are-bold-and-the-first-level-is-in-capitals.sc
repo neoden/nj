@@ -7,34 +7,36 @@
 
 %file a.md "# The straße of *them* all\n\ntext\n\n## Second level\n\n### Third `level`\n"
 %start a.md
-size 26 9
+size 26 10
 key Alt+V
 
 --- the page
-0|  THE STRASSE OF THEM
-1|  ALL
-2|
-3|  text
-4|
-5|  Second level
-6|
-7|  Third level
-8| Preview … 8 lines · 100%
+0|
+1|  THE STRASSE OF THEM
+2|  ALL
+3|
+4|  text
+5|
+6|  Second level
+7|
+8|  Third level
+9| Preview … 8 lines · 100%
 
 ---face bold; the emphasis in the first heading is italic too
-0|  THE STRASSE OF THEM
+0|
+1|  THE STRASSE OF THEM
  |  bbbbbbbbbbbbbbb3333
-1|  ALL
+2|  ALL
  |  bbb
-2|
-3|  text
-4|
-5|  Second level
+3|
+4|  text
+5|
+6|  Second level
  |  bbbbbbbbbbbb
-6|
-7|  Third level
+7|
+8|  Third level
  |  bbbbbbbbbbb
-8| Preview … 8 lines · 100%
+9| Preview … 8 lines · 100%
 
 key Esc
 
@@ -48,5 +50,6 @@ key Esc
 5|6
 6|7 ### Third `level`
 7|8
-8| …arkdown · 8 lines · 1:1
+8|
+9| …arkdown · 8 lines · 1:1
 

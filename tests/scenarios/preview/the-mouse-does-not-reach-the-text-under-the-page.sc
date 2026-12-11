@@ -22,12 +22,12 @@ drag 6 3
 scroll down 4 2
 
 --- the page, scrolled three rows by the wheel
-0|
-1|  three
-2|
-3|  four
-4|
-5| Preview …wn · 12 lines · 50%
+0|  two
+1|
+2|  three
+3|
+4|  four
+5| Preview …wn · 12 lines · 33%
 
 key Ctrl+O
 
@@ -36,15 +36,15 @@ key Ctrl+O
 3| Open:
  |       ^
 4|──────────────────────────────
-5| Preview …wn · 12 lines · 38%
+5| Preview …wn · 12 lines · 17%
 
 click 4 1
 
 --- the click on the page closed the panel
-2|
-3|  four
-4|
-5| Preview …wn · 12 lines · 50%
+2|  three
+3|
+4|  four
+5| Preview …wn · 12 lines · 33%
 
 key Esc
 

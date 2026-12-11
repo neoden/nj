@@ -9,12 +9,13 @@ size 30 10
 key Alt+V
 
 --- the page
-0|   8. eight
-1|   9. nine, long enough to
-2|      wrap onto a second row
-3|  10. ten
-4|      • inside ten
-5|  11. eleven
-6-8|
+0|
+1|   8. eight
+2|   9. nine, long enough to
+3|      wrap onto a second row
+4|  10. ten
+5|      • inside ten
+6|  11. eleven
+7-8|
 9| Preview …wn · 6 lines · 100%
 

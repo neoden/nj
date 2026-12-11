@@ -21,7 +21,8 @@ key Backspace
 key Ctrl+Z
 
 --- the page, as it was built
-0|  two one
+0|
+1|  two one
 3| Preview …wn · 1 lines · 100%
 
 key Esc
@@ -29,6 +30,7 @@ key Esc
 --- the text is what it was before Alt+V
 0|1 two one
  |------^-----------------------
+1|
 3| … · Markdown · 1 lines · 1:5
 
 key Ctrl+S

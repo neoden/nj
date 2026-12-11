@@ -49,6 +49,8 @@ const QUOTE_BAR: &str = "▌ ";
 const LINE_TAB_STOP: usize = 4;
 /// One column of a horizontal rule.
 const RULE_LINE: &str = "─";
+/// How many empty rows the page has after its last unit.
+const ROWS_AFTER_END: usize = 5;
 /// The marker of an item of a list with bullets.
 const BULLET: &str = "•";
 
@@ -93,6 +95,7 @@ pub fn rows(unit: &Unit, width: usize) -> Vec<Row<'_>> {
             }],
             start: *start,
         }],
+        Content::End(_) => (0..ROWS_AFTER_END).map(|_| empty(String::new())).collect(),
     };
     if content.is_empty() {
         content.push(empty(String::new()));

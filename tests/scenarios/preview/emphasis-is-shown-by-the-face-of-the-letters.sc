@@ -9,22 +9,22 @@ size 36 6
 key Alt+V
 
 --- the page: no markers
-0|  plain italic bold struck both
-1|
-2|  strong over a line break and a
-3|  row break of the page
-4|
+0|
+1|  plain italic bold struck both
+2|
+3|  strong over a line break and a
+4|  row break of the page
 5| Preview …Markdown · 5 lines · 100%
 
 ---face the faces under the text
-0|  plain italic bold struck both
+0|
+1|  plain italic bold struck both
  |        iiiiii bbbb ssssss 3333
-1|
-2|  strong over a line break and a
+2|
+3|  strong over a line break and a
  |  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-3|  row break of the page
+4|  row break of the page
  |  bbbbbbbbbbbbbbbbbbbbb
-4|
 5| Preview …Markdown · 5 lines · 100%
 
 key Esc

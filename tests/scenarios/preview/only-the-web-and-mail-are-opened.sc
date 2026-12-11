@@ -8,34 +8,35 @@
 %start a.md
 size 60 4
 key Alt+V
-click 3 0
-click 3 0
+click 3 1
+click 3 1
 ?opened
 
 --- a file: not opened, and said so
-0|  file path place web
+0|
+1|  file path place web
  |  ~~~~
-1-2|
+2|
 3| Not opened: file:///etc/pass … · Markdown · 2 lines · 100%
 
-click 8 0
-click 8 0
+click 8 1
+click 8 1
 ?opened
 
 --- a path beside the document
-0|  file path place web
+1|  file path place web
  |       ~~~~
 3| Not opened: ../README.md  a.md · Markdown · 2 lines · 100%
 
-click 13 0
-click 13 0
+click 13 1
+click 13 1
 ?opened
 
 --- a place in the document
-0|  file path place web
+1|  file path place web
  |            ~~~~~
 3| Not opened: #tables       a.md · Markdown · 2 lines · 100%
 
-click 19 0
-click 19 0
+click 19 1
+click 19 1
 ?opened "http://example.com"

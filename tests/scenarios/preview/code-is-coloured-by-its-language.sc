@@ -16,42 +16,44 @@ wait
 key Alt+V
 
 --- the page
- 0|  HEADING
- 1|
- 2|  text code
- 3|
- 4|  fn main() {
- 5|      let s = "hi"; // note
- 6|  }
- 7|
- 8|  ▌ let x = 1;
- 9|
-10|  # inner
-11|
-12|  plain fn let
-13-16|
+ 0|
+ 1|  HEADING
+ 2|
+ 3|  text code
+ 4|
+ 5|  fn main() {
+ 6|      let s = "hi"; // note
+ 7|  }
+ 8|
+ 9|  ▌ let x = 1;
+10|
+11|  # inner
+12|
+13|  plain fn let
+14-16|
 17| Preview … · Markdown · 22 lines · 100%
 
 ---ink the colours of the code
- 0|  HEADING
- 1|
- 2|  text code
+ 0|
+ 1|  HEADING
+ 2|
+ 3|  text code
   |       ````
- 3|
- 4|  fn main() {
+ 4|
+ 5|  fn main() {
   |  kk ffff
- 5|      let s = "hi"; // note
+ 6|      let s = "hi"; // note
   |      kkk     ssss  ccccccc
- 6|  }
- 7|
- 8|  ▌ let x = 1;
+ 7|  }
+ 8|
+ 9|  ▌ let x = 1;
   |    kkk     n
- 9|
-10|  # inner
+10|
+11|  # inner
   |  k kkkkk
-11|
-12|  plain fn let
+12|
+13|  plain fn let
   |  ````````````
-13-16|
+14-16|
 17| Preview … · Markdown · 22 lines · 100%
 

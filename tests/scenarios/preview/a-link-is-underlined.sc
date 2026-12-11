@@ -8,13 +8,15 @@ size 50 4
 key Alt+V
 
 --- the page: the text of the links
-0|  see the Rust book or https://example.com
-1-2|
+0|
+1|  see the Rust book or https://example.com
+2|
 3| Preview         a.md · Markdown · 2 lines · 100%
 
 ---face underlined, and the word inside is italic too
-0|  see the Rust book or https://example.com
+0|
+1|  see the Rust book or https://example.com
  |      uuuuAAAAuuuuu    uuuuuuuuuuuuuuuuuuu
-1-2|
+2|
 3| Preview         a.md · Markdown · 2 lines · 100%
 

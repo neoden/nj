@@ -12,52 +12,55 @@ key Alt+V
 size 30 6
 
 --- the page: three links, the first over two rows
-0|  see the first link, which
-1|  is long and second and
-2|  again
-3-4|
+0|
+1|  see the first link, which
+2|  is long and second and
+3|  again
+4|
 5| Preview …wn · 2 lines · 100%
 
-click 10 0
+click 10 1
 
 --- the first is selected, on both of its rows
-0|  see the first link, which
+1|  see the first link, which
  |      ~~~~~~~~~~~~~~~~~~~~~
-1|  is long and second and
+2|  is long and second and
  |  ~~~~~~~
 5| http://one.ex … lines · 100%
 
 size 50 6
 
 --- its address is on the bar
-0|  see the first link, which is long and second
+0|
+1|  see the first link, which is long and second
  |      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-1|  and again
-2-4|
+2|  and again
+3-4|
 5| http://one.example … · Markdown · 2 lines · 100%
 
 size 30 6
-click 15 1
+click 15 2
 
 --- a click on the second
-0|  see the first link, which
-1|  is long and second and
+0|
+1|  see the first link, which
+2|  is long and second and
  |              ~~~~~~
-2|  again
-3-4|
+3|  again
+4|
 5| http://two.ex … lines · 100%
 
-click 3 2
+click 3 3
 
 --- the third has the address of the first, and only the third is marked
-1|  is long and second and
-2|  again
+2|  is long and second and
+3|  again
  |  ~~~~~
 5| http://one.ex … lines · 100%
 
-click 2 0
+click 2 1
 
 --- a click on plain text: nothing is selected
-2|  again
+3|  again
 5| Preview …wn · 2 lines · 100%
 

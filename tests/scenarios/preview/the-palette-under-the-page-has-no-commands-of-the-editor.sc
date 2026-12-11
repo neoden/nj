@@ -11,8 +11,9 @@ key Ctrl+Shift+P
 type "undo"
 
 --- under the page: nothing is called Undo
-0|  two one
-1-3|
+0|
+1|  two one
+2-3|
 4|────────────────────────────────────────
 5| > undo
  |       ^
@@ -35,6 +36,7 @@ type "undo"
 --- over the text: Undo is back
 0|1 two one
  |------^---------------------------------
+1|
 3|────────────────────────────────────────
 4|   Undo                          Ctrl+Z
  |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

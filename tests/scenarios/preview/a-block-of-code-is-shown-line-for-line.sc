@@ -10,19 +10,20 @@ size 30 16
 key Alt+V
 
 --- the page
- 0|  text
- 1|
- 2|  fn main() {
- 3|
- 4|      let a_long_name = anot
- 5|  her_long_name;
- 6|  }
- 7|
- 8|  ▌ quoted
- 9|
-10|  • item
-11|
-12|    in the item
-13-14|
+ 0|
+ 1|  text
+ 2|
+ 3|  fn main() {
+ 4|
+ 5|      let a_long_name = anot
+ 6|  her_long_name;
+ 7|  }
+ 8|
+ 9|  ▌ quoted
+10|
+11|  • item
+12|
+13|    in the item
+14|
 15| Preview …n · 19 lines · 100%
 

@@ -7,40 +7,46 @@
 
 %file a.md "[one](http://one.example) and [two](http://two.example)\n"
 %start a.md
-size 60 8
+size 60 14
 key Alt+V
-click 3 0
+click 3 1
 key Ctrl+Shift+P
 
 --- a link selected, and the palette over the page
-0|  one and two
- |  ~~~
-1|────────────────────────────────────────────────────────────
-2|   Quit                                              Ctrl+Q
-3|   Save as                                     Ctrl+Shift+S
-4|   Save                                              Ctrl+S
- |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-5| >
- |   ^
-6|────────────────────────────────────────────────────────────
-7| 8/8 · http://one.example  a.md · Markdown · 2 lines · 100%
+ 0|
+ 1|  one and two
+  |  ~~~
+ 2|────────────────────────────────────────────────────────────
+ 3|   Reload from disk
+ 4|   Toggle preview                                     Alt+V
+ 5|   Set language
+ 6|   Open file                                         Ctrl+O
+ 7|   Abort                                       Ctrl+Shift+Q
+ 8|   Quit                                              Ctrl+Q
+ 9|   Save as                                     Ctrl+Shift+S
+10|   Save                                              Ctrl+S
+  |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+11| >
+  |   ^
+12|────────────────────────────────────────────────────────────
+13| 8/8 · http://one.example  a.md · Markdown · 2 lines · 100%
 
-click 3 0
+click 3 1
 ?opened
 
 --- the click closed the palette and opened nothing; the link is selected
-1-6|
-7| http://one.example        a.md · Markdown · 2 lines · 100%
+ 2-12|
+13| http://one.example        a.md · Markdown · 2 lines · 100%
 
-click 3 0
+click 3 1
 ?opened "http://one.example"
 
 key Ctrl+Shift+P
-click 12 0
+click 12 1
 ?opened "http://one.example"
 
 --- a click that closes a panel selects the other link, and opens nothing
-0|  one and two
- |          ~~~
-7| http://two.example        a.md · Markdown · 2 lines · 100%
+ 1|  one and two
+  |          ~~~
+13| http://two.example        a.md · Markdown · 2 lines · 100%
 
