@@ -120,9 +120,7 @@ pub struct Buffer {
     /// A save, an undo, a redo and a reload each close it.
     open: bool,
     next_revision: u64,
-    /// The revision the file on disk holds, or `None` when that is the document
-    /// as it was opened.
-    saved: Option<Revision>,
+    saved: Saved,
     /// Goes up by one per edit applied, undo and redo included: they are
     /// edits like any other, not a rewind.
     version: Version,
@@ -138,6 +136,16 @@ pub struct Buffer {
 /// keeps its name. Later steps have greater names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Revision(u64);
+
+/// Which state of the text the backing holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Saved {
+    /// The revision named, or with `None` the document as it was opened.
+    At(Option<Revision>),
+    /// None of them: the file was there and has gone from disk, so no
+    /// undo or redo can bring the buffer back in step with it.
+    Nowhere,
+}
 
 /// One undo step: everything that will be undone together, in the order
 /// it was done. Running the group means running it backwards. Only the
@@ -175,7 +183,7 @@ impl Default for Buffer {
             redo_stack: Vec::new(),
             open: false,
             next_revision: 0,
-            saved: None,
+            saved: Saved::At(None),
             version: 0,
             journal: VecDeque::new(),
         }
@@ -456,7 +464,7 @@ impl Buffer {
     /// Undoing back to the edit that was saved clears it again, which is why
     /// this is a comparison rather than a flag.
     pub fn is_modified(&self) -> bool {
-        self.revision() != self.saved
+        self.saved != Saved::At(self.revision())
     }
 
     /// From outside this is reached through `Editing`, as are `undo` and
@@ -545,6 +553,22 @@ impl Buffer {
         }
     }
 
+    /// Whether the file behind the buffer has gone from disk since it was
+    /// last seen there. If so, the buffer is the only copy of the text and
+    /// counts as unsaved until a save puts the file back. True once, when
+    /// the loss is first noticed; a file that never existed is not lost.
+    pub fn notice_gone(&mut self) -> bool {
+        let Backing::File { path, on_disk } = &mut self.backing else {
+            return false;
+        };
+        if on_disk.is_none() || Stamp::of(path).is_some() {
+            return false;
+        }
+        *on_disk = None;
+        self.saved = Saved::Nowhere;
+        true
+    }
+
     /// Writes the text where it came from, whatever the disk holds by now —
     /// the check for that is the caller's, since only it can ask. For a
     /// pipeline this is not a write but a promise: the text is only handed
@@ -600,7 +624,7 @@ impl Buffer {
 
     /// What is in the buffer now is what the backing holds.
     fn mark_saved(&mut self) {
-        self.saved = self.revision();
+        self.saved = Saved::At(self.revision());
         // Typing after a save starts a group of its own, or it would go on
         // extending the revision that just reached the disk.
         self.open = false;
@@ -961,6 +985,37 @@ mod tests {
         // Gone is not changed: nothing is there to be lost.
         fs::remove_file(&path).unwrap();
         assert!(!buffer.changed_on_disk());
+    }
+
+    #[test]
+    fn a_file_gone_from_disk_leaves_the_buffer_unsaved_until_saved() {
+        let path = scratch("gone");
+        fs::write(&path, "only copy\n").unwrap();
+
+        let mut buffer = Buffer::open(&path).unwrap();
+        assert!(!buffer.notice_gone());
+
+        fs::remove_file(&path).unwrap();
+        assert!(buffer.notice_gone());
+        assert!(buffer.is_modified());
+        // Said once.
+        assert!(!buffer.notice_gone());
+
+        buffer.save().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "only copy\n");
+        assert!(!buffer.is_modified());
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_file_that_never_existed_is_not_gone() {
+        let path = scratch("never");
+        let _ = fs::remove_file(&path);
+
+        let mut buffer = Buffer::open_or_new(&path, None).unwrap();
+        assert!(!buffer.notice_gone());
+        assert!(!buffer.is_modified());
     }
 
     #[test]

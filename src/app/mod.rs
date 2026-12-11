@@ -142,7 +142,9 @@ impl App {
                 // The report may have been on its way when another file
                 // took the buffer's place: the buffer compares the stamp
                 // of its own file, so a report about another's is nothing.
-                if self.buffer.changed_on_disk() {
+                if self.buffer.notice_gone() {
+                    self.message = Some("File deleted on disk".to_owned());
+                } else if self.buffer.changed_on_disk() {
                     match self.panel {
                         // Whatever is open is being typed into, and is not
                         // taken away: saving will ask.
