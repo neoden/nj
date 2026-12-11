@@ -22,7 +22,7 @@ type "sa"
 5| > sa
  |     ^
 6|────────────────────────────────────────
-7| 7/27 [scratch]* · Text · 1 lines · 1:4
+7| 7/28 [scratch]* · Text · 1 lines · 1:4
 
 key Esc
 

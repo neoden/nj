@@ -51,6 +51,7 @@ fn tokens_colour_the_text_under_the_marks() {
         CellStyle {
             ink: Ink::Keyword,
             mark: Mark::Cursor,
+            ..CellStyle::default()
         }
     );
     assert_eq!(
@@ -58,6 +59,7 @@ fn tokens_colour_the_text_under_the_marks() {
         CellStyle {
             ink: Ink::Keyword,
             mark: Mark::CurrentLine,
+            ..CellStyle::default()
         }
     );
     assert_eq!(style_at(&grid, GUTTER + 3, 0).ink, Ink::Function);
@@ -140,6 +142,7 @@ fn only_the_current_line_paints_its_gutter() {
         CellStyle {
             ink: Ink::Gutter,
             mark: Mark::CurrentLine,
+            ..CellStyle::default()
         }
     );
     assert_eq!(style_at(&grid, 2, 0), CellStyle::marked(Mark::Cursor));

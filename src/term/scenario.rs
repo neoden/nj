@@ -42,6 +42,9 @@
 //!   ?file NAME "TEXT"   the file in the scenario's directory holds TEXT
 //!   ?nopath NAME   nothing is there, neither a file nor a directory
 //!   ?clipboard "TEXT"   the desktop clipboard holds TEXT
+//!   ?opened "ADDRESS"   the last address the editor handed to the desktop
+//!                  to open, a link of the preview, is ADDRESS
+//!   ?opened        it has handed over none
 //!   ?requested NAME GROWTH   over the passes of `%for`, the bytes the
 //!                  editor asked for since `%measure NAME`, freed or not,
 //!                  grow with the value no faster than GROWTH: `constant`,
@@ -67,6 +70,8 @@
 //!   ---ink CAPTION the same for the inks, the colours of the text: what
 //!                  changed since the last `---ink`. Two snapshots in a
 //!                  row when both matter.
+//!   ---face CAPTION  the same for the faces: bold, italic, struck
+//!                  through, underlined.
 //! ```
 //!
 //! A line beginning with `%` sets the run up around the editor, and one
@@ -144,15 +149,19 @@ pub fn lines(script: &str) -> impl Iterator<Item = Line<'_>> {
 }
 
 /// The layer and caption of a snapshot line, if this is one: `---` for the
-/// marks, `---ink` for the inks, the caption after a space.
+/// marks, `---ink` for the inks, `---face` for the faces, the caption after
+/// a space.
 fn snapshot(line: &str) -> Option<(Layer, &str)> {
     let rest = line.strip_prefix("---")?;
-    match rest.strip_prefix("ink") {
-        Some(caption) if caption.is_empty() || caption.starts_with(' ') => {
-            Some((Layer::Inks, caption.trim()))
+    for (word, layer) in [("ink", Layer::Inks), ("face", Layer::Faces)] {
+        match rest.strip_prefix(word) {
+            Some(caption) if caption.is_empty() || caption.starts_with(' ') => {
+                return Some((layer, caption.trim()));
+            }
+            _ => {}
         }
-        _ => Some((Layer::Marks, rest.trim())),
     }
+    Some((Layer::Marks, rest.trim()))
 }
 
 /// A snapshot line as it is written: the inverse of `snapshot`, for the
@@ -161,6 +170,7 @@ pub fn snapshot_line(layer: Layer, caption: &str) -> String {
     let marker = match layer {
         Layer::Marks => "---",
         Layer::Inks => "---ink",
+        Layer::Faces => "---face",
     };
     match caption {
         "" => marker.to_owned(),
@@ -229,6 +239,9 @@ pub enum Expect {
     NoPath(String),
     /// The desktop clipboard holds this text.
     Clipboard(String),
+    /// The last address the editor handed to the desktop to open is this
+    /// one. `None`: it has handed over none.
+    Opened(Option<String>),
 }
 
 /// What a `?` line reads of the count that `%measure` began.
@@ -368,6 +381,10 @@ pub fn parse(line: &str) -> Result<Option<Instruction>> {
             _ => bail!("?nopath takes one name"),
         },
         "?clipboard" => Instruction::Expect(Expect::Clipboard(quoted(rest)?)),
+        "?opened" => Instruction::Expect(Expect::Opened(match rest {
+            "" => None,
+            address => Some(quoted(address)?),
+        })),
         "%for" => match rest.split_whitespace().collect::<Vec<_>>()[..] {
             // Two points are on any formula of two unknowns: the third
             // is what tells one growth from another.
@@ -709,6 +726,18 @@ mod tests {
             parse("?nopath a.txt").unwrap(),
             Some(Instruction::Expect(Expect::NoPath("a.txt".to_owned())))
         );
+        assert_eq!(
+            parse(r#"?opened "http://x""#).unwrap(),
+            Some(Instruction::Expect(Expect::Opened(Some(
+                "http://x".to_owned()
+            ))))
+        );
+        // With no address: nothing was opened.
+        assert_eq!(
+            parse("?opened").unwrap(),
+            Some(Instruction::Expect(Expect::Opened(None)))
+        );
+        assert!(parse("?opened bare").is_err());
         for bad in [
             "?exit",
             "?exit x",
@@ -768,5 +797,14 @@ mod tests {
         );
         assert_eq!(snapshot_line(Layer::Marks, "one letter"), "--- one letter");
         assert_eq!(snapshot_line(Layer::Inks, ""), "---ink");
+    }
+
+    #[test]
+    fn a_snapshot_of_the_faces_is_told_by_its_word() {
+        assert_eq!(snapshot("---face bold"), Some((Layer::Faces, "bold")));
+        assert_eq!(snapshot("---face"), Some((Layer::Faces, "")));
+        // Not the word `face`, so a caption.
+        assert_eq!(snapshot("---faces"), Some((Layer::Marks, "faces")));
+        assert_eq!(snapshot_line(Layer::Faces, "bold"), "---face bold");
     }
 }

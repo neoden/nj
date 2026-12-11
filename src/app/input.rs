@@ -3,11 +3,12 @@
 //! terminal's business alone. Turning any of it into a command is decided
 //! here, with the application's state at hand.
 
-use super::command::{Command, ProgramCommand};
+use super::command::{Command, ProgramCommand, ReaderCommand};
 use super::key::{Keystroke, Mods};
 use super::{App, keymap};
 use crate::editor::Command as EditorCommand;
 use crate::editor::select::ClickKind;
+use crate::preview::reader::Scroll;
 
 const MOUSE_SCROLL_LINES: isize = 3;
 
@@ -48,7 +49,7 @@ impl Input {
     pub fn into_command(self, app: &App) -> Option<Command> {
         match self {
             Input::Key(stroke) => keymap::resolve(stroke, app),
-            Input::Mouse(mouse) => Some(mouse.command()),
+            Input::Mouse(mouse) => mouse.command(app),
             Input::Paste(text) => keymap::typed(text, app),
             Input::Resized => None,
         }
@@ -56,7 +57,29 @@ impl Input {
 }
 
 impl Mouse {
-    fn command(self) -> Command {
+    /// What the mouse means depends on what is shown: the text, or the
+    /// page of the preview in its place.
+    fn command(self, app: &App) -> Option<Command> {
+        match app.reader() {
+            Some(_) => self.on_page(),
+            None => Some(self.on_text()),
+        }
+    }
+
+    /// The mouse while the page is shown. Nothing on the page is dragged.
+    fn on_page(self) -> Option<Command> {
+        let Mouse { row, column, .. } = self;
+        let command = match self.kind {
+            MouseKind::ScrollUp => ReaderCommand::Scroll(Scroll::Rows(-MOUSE_SCROLL_LINES)),
+            MouseKind::ScrollDown => ReaderCommand::Scroll(Scroll::Rows(MOUSE_SCROLL_LINES)),
+            MouseKind::Press => ReaderCommand::Click { row, column },
+            MouseKind::Drag => return None,
+        };
+        Some(command.into())
+    }
+
+    /// The mouse while the text is shown.
+    fn on_text(self) -> Command {
         let Mouse { row, column, .. } = self;
         match self.kind {
             MouseKind::ScrollUp => EditorCommand::Scroll(-MOUSE_SCROLL_LINES).into(),

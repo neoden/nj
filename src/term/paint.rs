@@ -10,7 +10,7 @@ use crossterm::{cursor, queue};
 
 use super::theme;
 use crate::canvas::grid::{Grid, Symbol};
-use crate::canvas::style::{CellStyle, Ink, Mark};
+use crate::canvas::style::{CellStyle, Face, Ink, Mark};
 
 /// Sends what differs from `previous` to the terminal — everything, when
 /// there is no previous frame to differ from, or it was of another size.
@@ -88,6 +88,7 @@ fn set_style(out: &mut impl Write, style: CellStyle) -> Result<()> {
         // As `git diff` colours them.
         Ink::Added => Some(theme::ADDED),
         Ink::Deleted => Some(theme::DELETED),
+        Ink::Code => Some(theme::CODE),
     };
     if let Some(ink) = ink {
         queue!(out, SetForegroundColor(ink.into()))?;
@@ -105,6 +106,21 @@ fn set_style(out: &mut impl Write, style: CellStyle) -> Result<()> {
             SetForegroundColor(theme::BACKGROUND.into()),
             SetBackgroundColor(theme::FOREGROUND.into())
         )?,
+        Mark::Hint => queue!(
+            out,
+            SetForegroundColor(theme::BACKGROUND.into()),
+            SetBackgroundColor(theme::HINT.into())
+        )?,
+    }
+    for (face, attribute) in [
+        (Face::BOLD, Attribute::Bold),
+        (Face::ITALIC, Attribute::Italic),
+        (Face::STRIKE, Attribute::CrossedOut),
+        (Face::UNDERLINE, Attribute::Underlined),
+    ] {
+        if style.face.contains(face) {
+            queue!(out, SetAttribute(attribute))?;
+        }
     }
     Ok(())
 }
@@ -176,5 +192,21 @@ mod tests {
         // Reset, set once for the selection, reset once for the rest, and
         // the trailing reset.
         assert_eq!(sent.matches("\x1b[0m").count(), 3);
+    }
+
+    /// Each face is an attribute of the terminal: 1 bold, 3 italic, 9
+    /// crossed out, 4 underlined. A cell with two faces gets both.
+    #[test]
+    fn a_face_is_sent_as_the_attributes_of_the_terminal() {
+        let mut grid = Grid::new(4, 1);
+        grid.put_str(0, 0, "a", CellStyle::faced(Face::BOLD | Face::ITALIC));
+        grid.put_str(1, 0, "b", CellStyle::faced(Face::STRIKE));
+        grid.put_str(2, 0, "c", CellStyle::faced(Face::UNDERLINE));
+        let sent = painted(&grid, None);
+        assert!(sent.contains("\x1b[1m\x1b[3ma"));
+        assert!(sent.contains("\x1b[9mb"));
+        assert!(sent.contains("\x1b[4mc"));
+        // The plain cell after them is reset.
+        assert!(sent.contains("\x1b[0m "));
     }
 }

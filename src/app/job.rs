@@ -52,6 +52,9 @@ pub enum Report {
     /// The worker is gone, whether it finished or died. Sent by a guard, so
     /// it comes even after a panic.
     Ended(JobId),
+    /// Something to say on the status bar that a worker found out: that
+    /// the program opening a link failed, say.
+    Said(String),
 }
 
 /// `Default` is for tests that need a job that was never spawned.

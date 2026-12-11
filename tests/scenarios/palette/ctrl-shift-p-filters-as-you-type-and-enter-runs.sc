@@ -31,7 +31,7 @@ key Ctrl+Shift+P
 13| >
   |   ^
 14|────────────────────────────────────────
-15| 27/27 …cratch]* · Text · 3 lines · 1:1
+15| 28/28 …cratch]* · Text · 3 lines · 1:1
 
 type "sel"
 
@@ -48,7 +48,7 @@ type "sel"
   |~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 13| > sel
   |      ^
-15| 6/27 [scratch]* · Text · 3 lines · 1:1
+15| 6/28 [scratch]* · Text · 3 lines · 1:1
 
 key Up
 

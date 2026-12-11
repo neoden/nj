@@ -91,6 +91,8 @@ The run's checks, of what the screen cannot show:
 | `?file NAME "TEXT"` | the file holds TEXT |
 | `?nopath NAME` | nothing is there |
 | `?clipboard "TEXT"` | the desktop clipboard holds TEXT |
+| `?opened "ADDRESS"` | the last address the editor handed to the desktop to open, a link of the preview, is ADDRESS |
+| `?opened` | it has handed over none |
 | `?requested NAME GROWTH` | over the values of `%for`, the bytes the editor asked for since `%measure NAME` have a shape of growth no faster than GROWTH: `constant`, `log` or `linear` |
 | `?retained NAME GROWTH` | the same for what the editor holds now over what it held at `%measure NAME` |
 | `?peak NAME GROWTH` | the same for the most it held at any moment since `%measure NAME`, over what it held there |
@@ -266,23 +268,25 @@ and the `?` lines that read it are passed over with a note.
 
 ## Frames
 
-Under the text, the screen has two layers of letters. The marks say
+Under the text, the screen has three layers of letters. The marks say
 where the cursor, the selection and the search hits are. The inks say
-what colour each word has: keyword, string, comment and so on. A frame
-shows one layer at a time, because two rows of letters under one line of
-text would not be readable:
+what colour each word has: keyword, string, comment and so on. The faces
+say how the letters are drawn: bold, italic, struck through, underlined.
+A frame shows one layer at a time, because two rows of letters under one
+line of text would not be readable:
 
 - `--- CAPTION` shows the text and the marks.
 - `---ink CAPTION` shows the text and the inks.
+- `---face CAPTION` shows the text and the faces.
 
 The caption is the author's: it says what the frame should show. When
-both layers matter at one point, write the two lines one after the other.
+several layers matter at one point, write their lines one after the other.
 
 A frame is a diff. The first `---` in a file shows the whole screen; every
 later `---` shows only the rows that changed since the previous `---`, or
-`same` if nothing did. `---ink` works the same way, but compares with the
-previous `---ink`, not with the previous `---`. So the first `---ink` in a
-file is always a whole screen, however many `---` came before it.
+`same` if nothing did. `---ink` and `---face` work the same way, but each
+compares with the previous frame of its own layer. So the first `---ink`
+in a file is always a whole screen, however many `---` came before it.
 
 ```text
  0|1 fn main() {}
@@ -297,10 +301,17 @@ rows run together, `1-10|`. Trailing spaces are cut. The editor's own
 furniture, line numbers, rules and the status bar, gets no letters: it is
 told by where it is and what it says.
 
-Marks: `-` the current line, `~` selected, `=` a search hit, `^` a caret.
+Marks: `-` the current line, `~` selected, `=` a search hit, `^` a caret,
+`#` the letter a link of the preview's page is picked by.
 
 Inks: `k` keyword, `s` string, `c` comment, `t` type, `f` function,
-`n` constant, `b` builtin, `l` label, `m` module, `+` added, `-` deleted.
+`n` constant, `b` builtin, `l` label, `m` module, `+` added, `-` deleted,
+`` ` `` code on the page of the preview that no language colours.
+
+Faces: `b` bold, `i` italic, `s` struck through, `u` underlined. A cell
+with several faces gets one character for all of them: add up bold 1,
+italic 2, struck through 4 and underlined 8, and write the sum as a hex
+digit in upper case. `3` is bold and italic, `A` italic and underlined.
 
 ## The run
 
@@ -313,6 +324,9 @@ touched.
 
 The clipboard is a fake. It holds only what the scenario copies or what a
 `%clipboard` line puts there, and nothing from the real desktop.
+
+What opens a link is a fake too. A link opened in a scenario starts no
+browser: the fake keeps the address, and `?opened` reads it.
 
 Two things happen in the background: the syntax tree is parsed after an
 edit, and a file is watched for a change from outside. A `---` right

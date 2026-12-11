@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::Canvas;
 use super::grid::{CONTROL_PLACEHOLDER, based};
-use super::style::{CellStyle, Ink, Mark};
+use super::style::{CellStyle, Face, Ink, Mark};
 use crate::text::layout::{self, Glyph};
 
 /// Where selections, carets, search hits and syntax tokens fall on one
@@ -130,6 +130,7 @@ impl Painter<'_, '_> {
         let style = CellStyle {
             ink: self.highlight.ink_at(column),
             mark: self.highlight.mark_at(column),
+            face: Face::empty(),
         };
         self.canvas
             .put(self.x + column - self.left, self.y, cluster, width, style);

@@ -57,7 +57,7 @@ impl Default for Cell {
 
 /// Tabs in what is put on the grid are worth one column: the text area has
 /// expanded its own already, and a panel's strings are one-line prose.
-pub(super) const TAB_WIDTH: usize = 1;
+pub const TAB_WIDTH: usize = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grid {

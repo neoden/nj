@@ -179,7 +179,7 @@ pub fn physical_key(c: char) -> char {
     }
 }
 
-fn lowercase(c: char) -> char {
+pub(super) fn lowercase(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 

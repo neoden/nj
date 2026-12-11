@@ -35,5 +35,5 @@ type "sa"
  9| > sa
   |     ^
 10|──────────────────────────────────────────────────
-11| 7/27 · 3 cursors …ratch]* · Text · 3 lines · 1:1
+11| 7/28 · 3 cursors …ratch]* · Text · 3 lines · 1:1
 

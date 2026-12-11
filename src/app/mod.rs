@@ -9,6 +9,7 @@ pub mod input;
 pub mod job;
 pub mod key;
 pub mod keymap;
+pub mod links;
 mod panel;
 mod status_bar;
 mod ui_layout;
@@ -25,9 +26,12 @@ use crate::editor::{
     Answer, Command as EditorCommand, Context as EditorContext, Editor, Event, Reply, Status,
 };
 use crate::form::Request;
-use command::{Command, File, PanelCommand, ProgramCommand, TextInput};
+use crate::preview;
+use crate::preview::reader::Reader;
+use command::{Command, File, PanelCommand, ProgramCommand, ReaderCommand, TextInput};
 use dialogue::{After, Dialogue};
 use job::{JobId, Jobs, Message, Report};
+use links::Opener;
 use panel::{Asker, Panel};
 use status_bar::StatusBar;
 use ui_layout::UiLayout;
@@ -62,6 +66,11 @@ pub struct App {
     /// stands behind it once one is connected.
     clipboard: Clipboard,
     panel: Option<Panel>,
+    /// The preview. While it is there, its page is shown in place of the
+    /// text, and the editor gets no keys.
+    reader: Option<Reader>,
+    /// What opens the links of the preview's page, once one is connected.
+    opener: Option<Box<dyn Opener>>,
     /// The conversation of the application's own that is going on, if one
     /// is: the question in the panel is its.
     dialogue: Option<Dialogue>,
@@ -90,6 +99,8 @@ impl App {
             ui_layout: UiLayout::default(),
             clipboard: Clipboard::default(),
             panel: None,
+            reader: None,
+            opener: None,
             dialogue: None,
             message: None,
             exit: None,
@@ -149,6 +160,7 @@ impl App {
                 // the next parse starts now.
                 self.parse();
             }
+            Report::Said(message) => self.say(message),
             Report::Looked(job) => self.jobs.looked(job),
             Report::Ended(job) => self.jobs.ended(job),
         }
@@ -187,25 +199,38 @@ impl App {
         self.panel.as_ref()
     }
 
+    fn reader(&self) -> Option<&Reader> {
+        self.reader.as_ref()
+    }
+
     /// What the editor said it is in the middle of, when it last replied.
     fn editor_context(&self) -> EditorContext {
         self.editor_context
     }
 
     /// Draws the whole screen on the grid. The application divides it and
-    /// hands each part to whoever draws there: the text to the editor, the
-    /// rows above the status bar to the panel if one is open, the last row
-    /// to the status bar.
+    /// hands each part to whoever draws there: the text to the editor, or
+    /// to the preview when its page is shown; the rows above the status bar
+    /// to the panel if one is open; the last row to the status bar.
     pub fn draw(&self, grid: &mut Grid) {
         let ui_layout = &self.ui_layout;
-        self.editor
-            .draw(&self.buffer, &mut Canvas::new(grid, ui_layout.text));
+        let mut text = Canvas::new(grid, ui_layout.text);
+        // The page is laid out once: the rows drawn here and the percent
+        // on the status bar are of the same layout.
+        let page = self
+            .reader
+            .as_ref()
+            .map(|reader| reader.screen(ui_layout.text));
+        match &page {
+            Some(page) => page.draw(&self.buffer, &mut text),
+            None => self.editor.draw(&self.buffer, &mut text),
+        }
         // What the panel asked for is not what it got: its area is what the
         // screen had left over, which may be nothing at all.
         if let Some(panel) = &self.panel {
             panel.draw(&mut Canvas::new(grid, ui_layout.panel()));
         }
-        self.status()
+        self.status(page.map(|page| page.percent))
             .draw(&mut Canvas::new(grid, ui_layout.status()));
     }
 
@@ -240,7 +265,11 @@ impl App {
         // A message answers the last command; the next one supersedes it.
         // Scrolling answers nothing, and a wheel tick must not take the
         // message with it.
-        if !matches!(command, Command::Editor(EditorCommand::Scroll(_))) {
+        let scrolling = matches!(
+            command,
+            Command::Editor(EditorCommand::Scroll(_)) | Command::Reader(ReaderCommand::Scroll(_))
+        );
+        if !scrolling {
             self.message = None;
         }
 
@@ -248,6 +277,7 @@ impl App {
         match command {
             Command::Editor(command) => self.edit(command),
             Command::Panel(command) => self.panel_command(command),
+            Command::Reader(command) => self.reader_command(command),
             Command::Program(command) => self.program_command(command),
         }
         // The syntax tree is not caught up here: an edit left it with the
@@ -279,6 +309,38 @@ impl App {
         }
     }
 
+    /// A command of the preview's, while its page is shown: the reader's,
+    /// given the area the page is shown in. Closing the preview, a click
+    /// and opening a link need the application as well.
+    fn reader_command(&mut self, command: ReaderCommand) {
+        let area = self.ui_layout.text;
+        let Some(reader) = &mut self.reader else {
+            return;
+        };
+        match command {
+            ReaderCommand::Close => self.reader = None,
+            ReaderCommand::Click { row, column } => self.click_page(row, column),
+            ReaderCommand::Scroll(scroll) => reader.scroll(scroll, area),
+            ReaderCommand::NextLabels => {
+                if !reader.next_labels(area) {
+                    self.say("No links on the screen");
+                }
+            }
+            ReaderCommand::HideLabels => reader.hide_labels(),
+            // Read off the physical key: the letter `a` is under `ф` in
+            // a Cyrillic layout.
+            ReaderCommand::PickLink(letter) => {
+                reader.pick(key::physical_key(key::lowercase(letter)), area);
+            }
+            ReaderCommand::ReleaseLink => reader.release(),
+            ReaderCommand::OpenLink => {
+                if let Some(address) = reader.link().map(str::to_owned) {
+                    self.open_link(&address);
+                }
+            }
+        }
+    }
+
     /// A command of the application's own.
     fn program_command(&mut self, command: ProgramCommand) {
         match command {
@@ -298,9 +360,27 @@ impl App {
 
             ProgramCommand::OpenFile => self.ask(Dialogue::Open),
             ProgramCommand::SaveAs(after) => self.ask_name(after),
-            ProgramCommand::Palette => self.ask(Dialogue::Palette),
+            ProgramCommand::Palette => self.ask_palette(),
             ProgramCommand::PickLanguage => self.ask(Dialogue::Language),
+            ProgramCommand::Preview => self.toggle_preview(),
         }
+    }
+
+    /// Shows the buffer as a page, or takes the page away. The page is
+    /// built here from the text as it is now, and opens at the place the
+    /// text is scrolled to. The editor is only read: it is not told, and
+    /// nothing in it changes.
+    fn toggle_preview(&mut self) {
+        if self.reader.take().is_some() {
+            return;
+        }
+        let language = self.buffer.language();
+        let Some(build) = preview::builder(language) else {
+            self.message = Some(format!("No preview for {}", language.name));
+            return;
+        };
+        let top = self.editor.top_offset(&self.buffer);
+        self.reader = Some(Reader::new(build, &self.buffer, top));
     }
 
     /// Starts the parse of the buffer's text on a worker, if the text was
@@ -350,6 +430,30 @@ impl App {
         // where it landed, so that a drag from it has a cursor to start at.
         self.close_panel();
         self.edit(EditorCommand::Click { row, column, kind });
+    }
+
+    /// A click while the page of the preview is shown. On the page it
+    /// closes whatever panel is open, as a click on the text does, and
+    /// then it is the preview's: it selects the link it landed on. A click
+    /// on the link that is selected already opens it.
+    ///
+    /// A click that closed a panel opens nothing, though it landed on the
+    /// selected link: it was aimed at the panel going away, not at the
+    /// link. It still selects, as a click that closes a panel over the
+    /// text still puts the cursor.
+    fn click_page(&mut self, row: usize, column: usize) {
+        let Some((row, column)) = self.cell_in_text(row, column) else {
+            return;
+        };
+        let closed_a_panel = self.panel.is_some();
+        self.close_panel();
+        let Some(reader) = &mut self.reader else {
+            return;
+        };
+        let again = reader.click(row, column, self.ui_layout.text);
+        if let Some(address) = again.filter(|_| !closed_a_panel) {
+            self.open_link(&address);
+        }
     }
 
     /// A drag follows a click, which closed any panel there was. One still
@@ -452,6 +556,18 @@ impl App {
         self.dialogue = Some(dialogue);
     }
 
+    /// Opens the palette with the commands that can be carried out now.
+    /// With the page of the preview shown, the editor's are not among
+    /// them. The list is made before the palette opens: the palette is a
+    /// panel, and with it open no component under it is active.
+    fn ask_palette(&mut self) {
+        let commands = command::palette()
+            .into_iter()
+            .filter(|(_, command)| keymap::available(command, self))
+            .collect();
+        self.ask(Dialogue::Palette(commands));
+    }
+
     /// Asks for a name to save under, carrying what the save is for.
     pub(super) fn ask_name(&mut self, after: After) {
         let seed = self
@@ -488,28 +604,50 @@ impl App {
     /// message, or else how much of a list being picked from is left and
     /// what the editor says it is doing. The editor's pieces are placed as
     /// they come; what they say is the editor's.
-    fn status(&self) -> StatusBar {
+    ///
+    /// While the page of the preview is shown, the editor's pieces are
+    /// left out: the cursor is not on the screen. The left half says
+    /// "Preview" in their place, and the right one ends with how far down
+    /// the page is scrolled: `scrolled`, in percent, which is given when
+    /// the page is what is shown.
+    fn status(&self, scrolled: Option<usize>) -> StatusBar {
         let buffer = &self.buffer;
-        let right = format!(
-            "{}{} · {} · {} lines · {}",
+        let mut right = format!(
+            "{}{} · {} · {} lines",
             buffer.name(),
             if buffer.is_modified() { "*" } else { "" },
             buffer.language().name,
             buffer.text().line_count(),
-            self.editor_status.position,
         );
+        let mut doing = Vec::new();
         let picking = match &self.panel {
             Some(Panel::Picker(picker)) => Some(format!("{}/{}", picker.matched(), picker.total())),
             _ => None,
         };
+        doing.extend(picking.as_deref());
+        match scrolled {
+            Some(percent) => {
+                // While the letters of the links are shown, the bar says
+                // that a letter is waited for. The letters may be off the
+                // screen after scrolling, and the keys still pick by them.
+                // Otherwise the address of the selected link, so that it
+                // is seen before the link is opened.
+                let reader = self.reader.as_ref();
+                let link = reader.and_then(Reader::link);
+                doing.push(match reader.is_some_and(Reader::labels) {
+                    true => "Pick a link",
+                    false => link.unwrap_or("Preview"),
+                });
+                right = format!("{right} · {percent}%");
+            }
+            None => {
+                right = format!("{right} · {}", self.editor_status.position);
+                doing.extend(self.editor_status.activity.iter().map(String::as_str));
+            }
+        }
         let left = match &self.message {
             Some(message) => message.clone(),
-            None => picking
-                .iter()
-                .chain(&self.editor_status.activity)
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(" · "),
+            None => doing.join(" · "),
         };
         StatusBar { left, right }
     }
@@ -533,8 +671,11 @@ impl App {
         self.panel = None;
     }
 
+    /// The preview is closed: its page was built for the language the
+    /// buffer had.
     fn set_language(&mut self, language: &'static Language) {
         self.buffer_mut().set_language(language);
+        self.reader = None;
     }
 
     /// Puts the desktop's clipboard behind the application's. Left out by

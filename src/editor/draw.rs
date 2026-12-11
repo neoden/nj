@@ -7,7 +7,7 @@ use super::state::Window;
 use crate::buffer::Buffer;
 use crate::canvas::Canvas;
 use crate::canvas::line::draw_row;
-use crate::canvas::style::{CellStyle, Ink, Mark};
+use crate::canvas::style::{CellStyle, Face, Ink, Mark};
 
 impl Editor {
     /// Fills the canvas it is given with the text as it is scrolled now.
@@ -39,6 +39,7 @@ impl Editor {
                     true => Mark::CurrentLine,
                     false => Mark::None,
                 },
+                face: Face::empty(),
             };
             canvas.put_str(0, y, &number, gutter);
             // A wrapped row may end short of the width, where a wide cell
