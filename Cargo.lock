@@ -248,6 +248,7 @@ dependencies = [
  "crossterm",
  "imara-diff",
  "pulldown-cmark",
+ "regex",
  "ropey",
  "rustix",
  "signal-hook",

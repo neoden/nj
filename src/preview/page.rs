@@ -36,6 +36,10 @@ bitflags! {
         /// A forced line break inside a paragraph: the piece is a space,
         /// and the text after it starts a new row.
         const BREAK = 1 << 14;
+        /// Something the page does not show another way, put there as
+        /// its source: an image, a tag of HTML inside a line. It is not
+        /// part of what the text says.
+        const SOURCE = 1 << 15;
     }
 }
 
@@ -170,6 +174,10 @@ impl Unit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
     pub units: Vec<Unit>,
+    /// The places a link inside the document can lead to: the name the
+    /// link gives after `#`, and the source byte the unit with that name
+    /// starts at. In the order of the source.
+    pub anchors: Vec<(String, usize)>,
     /// The length of the source in bytes: where the document ends.
     pub end: usize,
 }

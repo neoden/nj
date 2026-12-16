@@ -1,8 +1,11 @@
 //! Builds a page from markdown. The page depends on the text only.
 
+use std::collections::HashMap;
 use std::iter::Peekable;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+use regex::Regex;
 
 use pulldown_cmark::{
     Alignment, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
@@ -40,6 +43,10 @@ pub fn build(source: &str) -> Page {
         roles: Roles::empty(),
         link: None,
     };
+    let mut anchors = Vec::new();
+    // The names given so far, each with how many times it was asked for
+    // again after it was taken.
+    let mut taken: HashMap<String, usize> = HashMap::new();
 
     while let Some((next, _)) = events.peek() {
         // The box of a task, in an item of a tight list.
@@ -86,7 +93,20 @@ pub fn build(source: &str) -> Page {
                 let pieces = inline(source, &mut events, Marks { roles, link: None });
                 events.next();
                 // A heading with no text, `#` alone, has nothing to show.
-                if !pieces.is_empty() {
+                if let Some(first) = pieces.first() {
+                    // The second heading with the same name gets `-1`
+                    // after it, the third `-2`. A name made this way may
+                    // be taken too, by a heading that reads `A-1`: then
+                    // the number goes up until the name is free.
+                    let plain = anchor_name(&pieces);
+                    let mut name = plain.clone();
+                    while taken.contains_key(&name) {
+                        let repeats = taken.entry(plain.clone()).or_insert(0);
+                        *repeats += 1;
+                        name = format!("{plain}-{repeats}");
+                    }
+                    taken.insert(name.clone(), 0);
+                    anchors.push((name, first.source.start));
                     builder.text(pieces);
                 }
             }
@@ -182,8 +202,35 @@ pub fn build(source: &str) -> Page {
     }
     Page {
         units: builder.units,
+        anchors,
         end: source.len(),
     }
+}
+
+/// What is left out of the text of a heading to make its name. The same
+/// set as the `github-slugger` package builds its own from: numbers that
+/// are not digits, punctuation except the connecting kind (`_`), symbols,
+/// separators, and what has no letter to show. Anything alphabetic, the
+/// space and `-` are taken back out of the set. So letters, the marks
+/// that combine with them, digits and `_` stay.
+static LEFT_OUT: LazyLock<Regex> = LazyLock::new(|| {
+    let set = r"[\p{No}\p{Pe}\p{Pf}\p{Pi}\p{Ps}\p{Po}\p{Pd}\p{S}\p{Cc}\p{Co}\p{Cf}\p{Cn}\p{Z}--[\p{Alphabetic} \-]]";
+    Regex::new(set).expect("the pattern is written here")
+});
+
+/// The name a link finds a heading by, made from the text of the heading
+/// the way GitHub makes it: in lower case, without the characters of
+/// `LEFT_OUT`, and then with `-` for every space. An image or a tag of
+/// HTML in the heading is not its text and gives the name nothing.
+fn anchor_name(pieces: &[Piece]) -> String {
+    let text: String = pieces
+        .iter()
+        .filter(|piece| !piece.roles.contains(Roles::SOURCE))
+        .map(|piece| piece.text.as_str())
+        .collect();
+    LEFT_OUT
+        .replace_all(&text.to_lowercase(), "")
+        .replace(' ', "-")
 }
 
 /// Whether a list has empty rows between its items.
@@ -567,7 +614,7 @@ fn inline<'a>(
         match event {
             Event::Start(Tag::Image { .. }) => {
                 skip(events);
-                pieces.push(piece(source, &source[range.clone()], range, &marks));
+                pieces.push(as_source(source, range, marks));
             }
             Event::Start(tag) => {
                 let mut inside = marks;
@@ -622,10 +669,20 @@ fn inline<'a>(
                 roles: marks.roles | Roles::BREAK,
                 ..piece(source, " ", range, &marks)
             }),
-            _ => pieces.push(piece(source, &source[range.clone()], range, &marks)),
+            _ => pieces.push(as_source(source, range, marks)),
         }
     }
     pieces
+}
+
+/// A piece that is its own source, for what a line has that the page
+/// does not show another way.
+fn as_source(source: &str, range: Range<usize>, marks: Marks) -> Piece {
+    let marks = Marks {
+        roles: marks.roles | Roles::SOURCE,
+        ..marks
+    };
+    piece(source, &source[range.clone()], range, &marks)
 }
 
 /// What the spans around a piece of text give it.
@@ -1223,6 +1280,63 @@ mod tests {
                 vec![("Three", Roles::HEADING_2)],
                 vec![("Six", Roles::HEADING_6)],
             ]
+        );
+    }
+
+    #[test]
+    fn a_heading_has_a_name_a_link_finds_it_by() {
+        let source = "# Hello, *World*!\n\ntext\n\n## Заголовок 2_a-b\n\n# Hello, World!\n\n#\n";
+        let page = build(source);
+        let anchors: Vec<(&str, &str)> = page
+            .anchors
+            .iter()
+            .map(|(name, start)| (name.as_str(), &source[*start..*start + 2]))
+            .collect();
+        // Each with the first two bytes of its text: where it leads. The
+        // heading with no text has no name.
+        assert_eq!(
+            anchors,
+            [
+                ("hello-world", "He"),
+                ("заголовок-2_a-b", "З"),
+                ("hello-world-1", "He"),
+            ]
+        );
+    }
+
+    fn names(source: &str) -> Vec<String> {
+        let anchors = build(source).anchors;
+        anchors.into_iter().map(|(name, _)| name).collect()
+    }
+
+    #[test]
+    fn a_name_made_for_a_repeat_is_not_given_twice() {
+        // The third heading reads as the name the second was given.
+        assert_eq!(names("# A\n\n# A\n\n# A-1\n\n# A\n"), ["a", "a-1", "a-1-1", "a-2"]);
+    }
+
+    #[test]
+    fn an_image_or_a_tag_in_a_heading_is_not_in_its_name() {
+        assert_eq!(
+            names("# ![logo](logo.png) nj\n\n## Install <a name=\"install\"></a>\n\n## A `b_c` [d](http://e)\n"),
+            ["-nj", "install-", "a-b_c-d"]
+        );
+    }
+
+    #[test]
+    fn the_name_keeps_what_letters_are_made_of_and_drops_the_rest() {
+        assert_eq!(
+            names(concat!(
+                // Marks that combine with a letter stay with it.
+                "# हिन्दी и\u{306}\n\n",
+                // Digits stay; a number that is not a digit does not.
+                "# 1 ½ ² Ⅳ\n\n",
+                // Only the plain dash and the plain space are kept.
+                "# a – b\u{a0}c\tд_e\n\n",
+                "# 😄 What's *new*?\n\n",
+                "# Σίσυφος ΑΣ\n",
+            )),
+            ["हिन्दी-и\u{306}", "1---ⅳ", "a--bcд_e", "-whats-new", "σίσυφος-ας"]
         );
     }
 }

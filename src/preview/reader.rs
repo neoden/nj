@@ -191,6 +191,34 @@ impl Reader {
         clicked.filter(|_| again)
     }
 
+    /// Scrolls to the heading a link names after `#`. The top of the
+    /// screen is the empty row above the heading, so the heading is on
+    /// the second row; a heading with no empty row above it is on the
+    /// first. The selected link is let go: it may be off the screen now.
+    /// With no heading of that name nothing changes, and this returns
+    /// false.
+    ///
+    /// As in a browser, no name at all is the start of the page, and so
+    /// is `top` when no heading has that name. The names of headings are
+    /// in lower case, so the case of the link's letters does not matter.
+    pub fn go_to(&mut self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        let named = |(anchor, start): &(String, usize)| (*anchor == name).then_some(*start);
+        let found = match name.as_str() {
+            "" => None,
+            _ => self.page.anchors.iter().find_map(named),
+        };
+        self.top = match found {
+            // The first of the rows that start at the heading's byte:
+            // the empty row above it, if there is one.
+            Some(start) => Position { start, nth: 0 },
+            None if name.is_empty() || name == "top" => Position::default(),
+            None => return false,
+        };
+        self.selected = None;
+        true
+    }
+
     /// The text of the buffer is not what the page was built from. The
     /// page is built again, whole. The top of the screen stays at the same
     /// place in the text: its byte is carried through the edits made since

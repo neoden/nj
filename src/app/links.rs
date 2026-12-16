@@ -37,6 +37,33 @@ fn may_open(address: &str) -> bool {
     })
 }
 
+/// The name of a heading as a link may spell it after `#`: each `%XX` is
+/// the byte with that number, as a browser's address bar writes letters
+/// that are not Latin. A `%` with no two hex digits after it is itself.
+fn unescaped(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let mut plain = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let escaped = bytes
+            .get(at + 1..at + 3)
+            .filter(|hex| bytes[at] == b'%' && hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(byte) => {
+                plain.push(byte);
+                at += 3;
+            }
+            None => {
+                plain.push(bytes[at]);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&plain).into_owned()
+}
+
 impl App {
     /// Puts the desktop's opener behind the links of the preview. Left out
     /// by default, so that tests never open anything for real unless they
@@ -46,11 +73,27 @@ impl App {
         self
     }
 
+    /// Follows a link of the page. An address that starts with `#` names
+    /// a heading of the same document: the reader scrolls to it, and
+    /// nothing is handed to the opener. Any other address is opened.
+    pub(super) fn follow_link(&mut self, address: &str) {
+        let Some(name) = address.strip_prefix('#') else {
+            self.open_link(address);
+            return;
+        };
+        let Some(reader) = &mut self.reader else {
+            return;
+        };
+        if !reader.go_to(&unescaped(name)) {
+            self.say(format!("No heading: {address}"));
+        }
+    }
+
     /// Opens the address of a link, if it is one that is opened. An
     /// address that is not is named in a message and nothing is run. How
     /// the program that opens it ends is waited for on a worker; if it
     /// fails, that is said when it is known.
-    pub(super) fn open_link(&mut self, address: &str) {
+    fn open_link(&mut self, address: &str) {
         if !may_open(address) {
             self.say(format!("Not opened: {address}"));
             return;
@@ -98,6 +141,17 @@ mod tests {
         assert!(!may_open(""));
         // A character of several bytes where the scheme would end.
         assert!(!may_open("httpё://x"));
+    }
+
+    #[test]
+    fn a_name_with_escaped_bytes_is_read_as_its_letters() {
+        assert_eq!(unescaped("plain-name_1"), "plain-name_1");
+        assert_eq!(unescaped("%D1%82%D0%B0%D0%BC-a"), "там-a");
+        assert_eq!(unescaped("a%20b"), "a b");
+        // Not an escape: too short, or not hex.
+        assert_eq!(unescaped("100%"), "100%");
+        assert_eq!(unescaped("%4"), "%4");
+        assert_eq!(unescaped("%zz%+1"), "%zz%+1");
     }
 
     /// Starts every address, and every one fails as a program would that

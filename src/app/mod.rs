@@ -337,7 +337,7 @@ impl App {
             ReaderCommand::ReleaseLink => reader.release(),
             ReaderCommand::OpenLink => {
                 if let Some(address) = reader.link().map(str::to_owned) {
-                    self.open_link(&address);
+                    self.follow_link(&address);
                 }
             }
         }
@@ -454,7 +454,7 @@ impl App {
         };
         let again = reader.click(row, column, self.ui_layout.text);
         if let Some(address) = again.filter(|_| !closed_a_panel) {
-            self.open_link(&address);
+            self.follow_link(&address);
         }
     }
 
